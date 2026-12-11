@@ -369,6 +369,7 @@ static void mn_text(lv_layer_t *L, const lv_font_t *f, lv_color_t c, int x, int 
     d.font = f;
     d.color = c;
     d.text = t;
+    d.text_local = 1;   // LVGL 9 draws later: copy the text, callers pass stack buffers (badges, live lines)
     d.align = LV_TEXT_ALIGN_CENTER;
     d.flag = LV_TEXT_FLAG_NONE;
     int h = lv_font_get_line_height(f);
