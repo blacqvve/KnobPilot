@@ -1,6 +1,6 @@
 [project]
 name = "knobpilot"
-version = "0.1.0"
+version = "0.2.0"
 description = "Mac / Linux (Omarchy) companion daemon for the KnobPilot desk knob (Waveshare ESP32-S3-Knob-Touch-LCD-1.8)"
 requires-python = ">=3.11"
 dependencies = [

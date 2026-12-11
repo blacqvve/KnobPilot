@@ -94,6 +94,8 @@ def build_launcher_app() -> str:
     src = Path(__file__).resolve().parent.parent / "macos" / "launcher.c"
     exe = APP_PATH / "Contents" / "MacOS" / "KnobPilot"
     stamp = APP_PATH / "Contents" / "Resources" / "launcher.sha256"
+    if not src.exists() and exe.exists():
+        return str(exe)  # release install: the prebuilt, ad-hoc signed launcher is shipped in the zip
     digest = hashlib.sha256(src.read_bytes()).hexdigest()
     if exe.exists() and stamp.exists() and stamp.read_text().strip() == digest:
         return str(exe)
@@ -105,7 +107,7 @@ def build_launcher_app() -> str:
         "CFBundleName": "KnobPilot",
         "CFBundleExecutable": "KnobPilot",
         "CFBundlePackageType": "APPL",
-        "CFBundleShortVersionString": "0.1.0",
+        "CFBundleShortVersionString": "0.2.0",
         "CFBundleVersion": "1",
         "LSUIElement": True,
         "LSBackgroundOnly": True,

@@ -24,6 +24,10 @@ Firmware in `firmware/` (ESP-IDF 5.5, LVGL 9), a Python daemon on the computer i
 
 With a battery fitted the knob works without the cable. Once, with the cable plugged in: `knobpilot wifi set` (asks for the network and password). From then on, unplug it and the daemon finds it over Wi-Fi; plug it back in and it switches to the cable by itself. The knob shows its own battery on the Battery page, warns at 20 % and 10 %, turns the screen off sooner on battery and sleeps when empty (turn the knob to wake). `knobpilot wifi` shows the state, `knobpilot wifi off` forgets the network.
 
+## Releases (macOS app + firmware)
+
+`scripts/release.sh <version>` builds `dist/<version>/` (macOS zip with `install.command`, merged firmware image, `SHA256SUMS.txt`, `RELEASE_NOTES.md`). The apps are ad-hoc signed, not notarized: right-click `install.command` > Open, or `xattr -dr com.apple.quarantine <unzipped folder>`.
+
 ## macOS menu bar app (SwiftUI)
 
 `macos/KnobPilotMenu/` is a native menu bar + Settings app (General, Wi-Fi, Home Assistant, AI limits). The daemon stays headless and the app talks to it over `~/.knobpilot/knobpilot.sock`.

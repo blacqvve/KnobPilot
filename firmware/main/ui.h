@@ -3,7 +3,7 @@
 #include "cJSON.h"
 #include "lvgl.h"
 
-#define KNOBPILOT_FW_VERSION "0.1.0"
+#define KNOBPILOT_FW_VERSION "0.2.0-knobos"
 
 void ui_init(lv_display_t *disp);
 // Called from the protocol RX task (takes the LVGL lock itself).
