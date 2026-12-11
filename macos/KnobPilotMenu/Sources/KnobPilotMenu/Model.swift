@@ -10,6 +10,7 @@ final class StatusModel: ObservableObject {
     @Published var batteryPct: Int?
     @Published var accessibility: Bool?
     @Published var ha: [String: Any] = [:]
+    @Published var mediaControl: Bool?
     @Published var agentLoaded = false
     @Published var agentRunAtLoad: Bool?
     private var timer: Timer?
@@ -33,7 +34,7 @@ final class StatusModel: ObservableObject {
         agentLoaded = loaded
         agentRunAtLoad = Daemon.agentRunAtLoad()
         guard let r else {
-            reachable = false; connected = false; transport = ""; batteryPct = nil; accessibility = nil; ha = [:]
+            reachable = false; connected = false; transport = ""; batteryPct = nil; accessibility = nil; ha = [:]; mediaControl = nil
             return
         }
         reachable = true
@@ -42,6 +43,7 @@ final class StatusModel: ObservableObject {
         batteryPct = ((r["knob_battery"] as? [String: Any])?["pct"] as? NSNumber)?.intValue
         accessibility = (r["jog"] as? [String: Any])?["accessibility"] as? Bool
         ha = r["ha"] as? [String: Any] ?? [:]
+        mediaControl = r["media_control"] as? Bool
     }
 
 

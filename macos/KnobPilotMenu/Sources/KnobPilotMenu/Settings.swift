@@ -57,12 +57,26 @@ struct MsgText: View {
 private struct GeneralPane: View {
     @ObservedObject var status: StatusModel
     @State private var login = LoginItem.enabled
+    @State private var installing = false
+    @State private var mcMsg = Msg()
     var body: some View {
         Form {
             Section("Connection") {
                 LabeledContent("Knob", value: status.linkLine.replacingOccurrences(of: "Knob: ", with: ""))
                 LabeledContent("Daemon", value: status.reachable ? "running" : "not running")
                 LabeledContent("Home Assistant", value: status.haLine.replacingOccurrences(of: "Home Assistant: ", with: ""))
+            }
+            Section("Now Playing helper") {
+                LabeledContent("media-control", value: status.mediaControl == true ? "Installed \u{2713}" : status.mediaControl == false ? "Missing" : "Unknown (daemon not running)")
+                if status.mediaControl == false {
+                    HStack {
+                        Button(installing ? "Installing..." : "Install") { installMediaControl() }.disabled(installing)
+                        if installing { ProgressView().controlSize(.small) }
+                    }
+                }
+                MsgText(m: mcMsg)
+                Text("Without it only Spotify and Apple Music show up on the knob. media-control (Homebrew, ungive/media-control) lets it follow Now Playing from any app or browser, such as YouTube Music.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
             Section("Permissions") {
                 LabeledContent("Accessibility", value: status.accessibility == true ? "Granted" : status.accessibility == false ? "Not granted" : "Unknown (daemon not running)")
@@ -89,6 +103,20 @@ private struct GeneralPane: View {
         }
         .formStyle(.grouped)
         .navigationTitle("General")
+    }
+    private func installMediaControl() {
+        installing = true; mcMsg = Msg(text: "Running brew tap + brew install (this can take a minute)...")
+        DispatchQueue.global().async {
+            let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first { FileManager.default.isExecutableFile(atPath: $0) }
+            var result = Msg(text: "Homebrew not found. Install it from https://brew.sh, then try again.", ok: false)
+            if let brew {
+                let (c1, o1) = Daemon.run(brew, ["tap", "ungive/media-control"])
+                let (c2, o2) = c1 == 0 ? Daemon.run(brew, ["install", "media-control"]) : (c1, o1)
+                if c2 == 0 { result = Msg(text: "Installed. The knob picks it up within about 30 seconds.", ok: true) }
+                else { result = Msg(text: "Install failed: " + String((o2.split(separator: "\n").last ?? "").prefix(200)), ok: false) }
+            }
+            DispatchQueue.main.async { installing = false; mcMsg = result; status.refresh() }
+        }
     }
     private var agentText: String {
         let loaded = status.agentLoaded ? "loaded" : "not loaded"

@@ -578,7 +578,8 @@ class Daemon:
                 writer.write((json.dumps({"connected": self.device.connected, "link": self.device.transport,
                                           "port": self.device.port, "knob_battery": self.knob_bat,
                                           "pending": len(self.pending), "sessions": self.sessions,
-                                          "jog": jog_status(), "ha": self.ha.status()}) + "\n").encode())
+                                          "jog": jog_status(), "ha": self.ha.status(),
+                                          "media_control": self._media_control()}) + "\n").encode())
             elif op == "apply_config":
                 self.apply_config()
             elif op in ("secret", "test", "hub_import"):
@@ -596,6 +597,14 @@ class Daemon:
             log.debug("client error: %s", e)
         finally:
             writer.close()
+
+    @staticmethod
+    def _media_control() -> bool:
+        try:
+            from . import macos
+            return bool(macos.media_control_path())
+        except Exception:
+            return False
 
     def apply_config(self) -> None:
         """Re-reads config.json and applies what can change live (Home Assistant). Thread-safe."""

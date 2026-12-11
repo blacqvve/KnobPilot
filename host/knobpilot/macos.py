@@ -57,7 +57,7 @@ _MC_COMMANDS = {"playpause": "toggle-play-pause", "next": "next-track", "prev": 
 
 def media_key(name: str) -> None:
     # Prefer media-control: talks to the system Now Playing app directly, no Accessibility permission.
-    mc = globals().get("_MEDIA_CONTROL")
+    mc = media_control_path()
     if mc and name in _MC_COMMANDS:
         # Commands go to the app macOS considers active (--bundle-id only applies to reads).
         subprocess.run([mc, _MC_COMMANDS[name]], capture_output=True, timeout=3)
@@ -99,8 +99,14 @@ def _installed(app: str) -> bool:
 _now_playing_script: Optional[str] = None
 
 
-_MEDIA_CONTROL = next((p for p in ("/opt/homebrew/bin/media-control", "/usr/local/bin/media-control")
-                       if __import__("os").path.exists(p)), None)
+from .deps import LazyFinder, find_media_control  # noqa: E402
+
+_mc_finder = LazyFinder(find_media_control)
+
+
+def media_control_path() -> Optional[str]:
+    """media-control binary, looked up lazily (re-checked every ~30 s while missing, so no daemon restart after install)."""
+    return _mc_finder.get()
 
 
 # Players queried directly when the system Now Playing slot holds something paused
@@ -111,7 +117,7 @@ PREFERRED_PLAYERS = ["dev.nolight.sonora", "com.spotify.client", "com.apple.Musi
 def _mc_get(bundle: Optional[str] = None) -> Optional[dict]:
     import json as _json
 
-    cmd = [_MEDIA_CONTROL, "get"] + ([f"--bundle-id={bundle}"] if bundle else [])
+    cmd = [media_control_path() or "media-control", "get"] + ([f"--bundle-id={bundle}"] if bundle else [])
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
         d = _json.loads(r.stdout or "null")
@@ -151,7 +157,7 @@ _last_bundle = ""
 
 def now_playing() -> dict:
     global _last_bundle
-    if _MEDIA_CONTROL:
+    if media_control_path():
         np = _system_now_playing()
         if np is not None:
             _last_bundle = np.pop("bundle", "")

@@ -33,6 +33,8 @@ cd macos/KnobPilotMenu && ./build.sh install     # builds, copies to ~/Applicati
 launchctl kickstart -k gui/$(id -u)/com.knobpilot.daemon   # restart the daemon once so only one menu bar icon exists
 ```
 
+Now Playing from any app or browser (YouTube Music etc.) needs the [`media-control`](https://github.com/ungive/media-control) CLI; without it only Spotify and Apple Music work. `./build.sh install` and `knobpilot install-service` install it through Homebrew (`brew tap ungive/media-control && brew install media-control`) and only warn if that fails; `knobpilot deps` re-runs just that step, and Settings > General has an Install button. Skip it with `./build.sh install --no-deps`. The daemon notices it within ~30 s, no restart needed.
+
 `install` sets `"menubar": false` in `~/.knobpilot/config.json`, so the daemon's built-in PyObjC menu bar does not start. Without the Swift app, `"menubar": true` (default) keeps the PyObjC menu bar; Linux is unaffected. Accessibility and Full Disk Access belong to `/Applications/KnobPilot.app` (the daemon launcher), not to the menu app. Tokens are stored by the daemon in the login Keychain (service `knobpilot`).
 
 ## Styles

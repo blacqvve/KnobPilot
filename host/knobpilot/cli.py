@@ -152,11 +152,23 @@ def _install_systemd() -> None:
     print(f"Installed {SYSTEMD_UNIT}\nLogs: journalctl --user -u knobpilot -f")
 
 
+def cmd_deps(args) -> None:
+    """macOS: installs the media-control helper (Now Playing from any app/browser) via Homebrew."""
+    from .deps import ensure_media_control
+
+    sys.exit(ensure_media_control(dry_run=getattr(args, "dry_run", False)))
+
+
 def cmd_install_service(args) -> None:
     """Runs the daemon at login and keeps it alive (launchd agent on macOS, systemd user unit on Linux)."""
     if sys.platform != "darwin":
         _install_systemd()
         return
+    if not getattr(args, "no_deps", False):
+        from .deps import ensure_media_control
+
+        if ensure_media_control() != 0:
+            print("Warning: media-control not set up; only Spotify/Apple Music will show Now Playing. Fix later with: knobpilot deps")
     import plistlib
     import subprocess
 
@@ -413,7 +425,12 @@ def main() -> None:
     i.add_argument("--apply", action="store_true", help="merge into ~/.claude/settings.json (backup is made)")
     i.set_defaults(fn=cmd_install_hooks)
     sub.add_parser("uninstall-hooks").set_defaults(fn=cmd_uninstall_hooks)
-    sub.add_parser("install-service", help="start the daemon at login (launchd / systemd --user)").set_defaults(fn=cmd_install_service)
+    isv = sub.add_parser("install-service", help="start the daemon at login (launchd / systemd --user)")
+    isv.add_argument("--no-deps", action="store_true", help="skip installing the media-control helper (macOS)")
+    isv.set_defaults(fn=cmd_install_service)
+    dp = sub.add_parser("deps", help="macOS: install the media-control helper (Now Playing from any app/browser)")
+    dp.add_argument("--dry-run", action="store_true", help="print the commands without running them")
+    dp.set_defaults(fn=cmd_deps)
     sub.add_parser("uninstall-service").set_defaults(fn=cmd_uninstall_service)
     sub.add_parser("install-statusline", help="tee Claude Code's status line JSON (usage, context) to the knob").set_defaults(fn=cmd_install_statusline)
     sub.add_parser("uninstall-statusline").set_defaults(fn=cmd_uninstall_statusline)
