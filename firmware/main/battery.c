@@ -14,6 +14,7 @@ static adc_cali_handle_t s_cali;
 
 esp_err_t battery_init(void)
 {
+    if (s_adc) return ESP_OK;
     const adc_oneshot_unit_init_cfg_t ucfg = { .unit_id = ADC_UNIT_1 };
     ESP_ERROR_CHECK(adc_oneshot_new_unit(&ucfg, &s_adc));
     const adc_oneshot_chan_cfg_t ccfg = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
@@ -45,6 +46,8 @@ int battery_mv(void)
 // tells "external power" (any USB source, a dumb charger too) from "running on the battery".
 #define EXT_ON_MV   4450
 #define EXT_OFF_MV  4350
+
+bool battery_on_cable(void) { return battery_mv() >= EXT_OFF_MV; }
 
 // Resting single-cell LiPo, slightly lowered for the ~150 mA the knob draws.
 static const struct { int mv, pct; } CURVE[] = {
@@ -119,7 +122,11 @@ void battery_poll(battery_state_t *out)
     int mv = battery_mv();
     s_state.mv = mv;
     bool was_ext = s_state.ext;
-    if (s_state.ext ? mv < EXT_OFF_MV : mv >= EXT_ON_MV) s_state.ext = !s_state.ext;
+    // Leaving the cable takes two low readings in a row: charging a flat cell the rail can sag once (#22),
+    // which read as "on battery" and jumped the percent to 100.
+    static int low;
+    low = mv < EXT_OFF_MV ? low + 1 : 0;
+    if (s_state.ext ? low >= 2 : mv >= EXT_ON_MV) s_state.ext = !s_state.ext;
     if (!s_loaded) {   // first reading after boot: the percent from the last time on the battery
         s_loaded = true;
         s_stored = pct_load();

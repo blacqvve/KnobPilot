@@ -16,6 +16,8 @@ void ui_knob_battery(int pct, bool ext);
 typedef enum { UI_LINK_LOST, UI_LINK_WIFI } ui_link_event_t;
 void ui_link_event(ui_link_event_t ev);
 void ui_battery_empty(void);   // last card before deep sleep
+bool ui_sleep_due(void);       // on the battery and untouched long enough for deep sleep (#22)
+void ui_sleep(void);           // screen and touch off; never returns the LVGL lock, deep sleep follows
 
 // Power analysis (#20): what the UI is doing right now (screen state, page, refresh period).
 typedef struct { const char *screen; const char *page; int backlight; int refresh_ms; } ui_power_info_t;

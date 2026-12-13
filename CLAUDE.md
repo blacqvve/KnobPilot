@@ -6,6 +6,7 @@ Desk knob for the Mac/Linux desktop on a Waveshare ESP32-S3-Knob-Touch-LCD-1.8. 
 - Host daemon: `host/` (Python). `host/.venv/bin/knobpilot snap out.png` screenshots the knob display; `knobpilot send '{"t":"goto","page":"claude"}'` / `'{"t":"knob","d":1}'` drive it for visual checks.
 - Never enable TinyUSB on the S3: the board has no BOOT button, native USB-Serial-JTAG is the only way back into the bootloader.
 - Wire protocol: docs/PROTOCOL.md. Pin map: firmware/main/board.h.
+- Second MCU (ESP32-U4WDH) runs `coprocessor/` (deep sleep, #22); factory image backup: `~/Projects/_veri/KnobPilot/`. Battery analysis: docs/BATTERY.md.
 
 ## graphify
 

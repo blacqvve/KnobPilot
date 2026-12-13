@@ -30,6 +30,7 @@ static const char *TAG = "display";
                               // (was 16; #18 made room for the Wi-Fi driver: 3 x 8.6 KB instead of 3 x 11.5 KB)
 
 static int s_brightness = 80;
+static esp_lcd_panel_io_handle_t s_io;
 
 static void backlight_init(void)
 {
@@ -74,6 +75,17 @@ void display_set_brightness(int percent)
 
 int display_get_brightness(void) { return s_brightness; }
 void display_backlight_on(void) { display_set_brightness(s_brightness); }
+
+// The panel keeps scanning (and drawing current) with the backlight off; SLPIN stops it, GRAM is kept (#22).
+void display_panel_sleep(bool sleep)
+{
+    static bool asleep;
+    if (!s_io || sleep == asleep) return;
+    asleep = sleep;
+    const int cmd = (0x02 << 24) | ((sleep ? 0x10 : 0x11) << 8);   // QSPI write-command framing, SLPIN / SLPOUT
+    esp_lcd_panel_io_tx_param(s_io, cmd, NULL, 0);
+    if (!sleep) vTaskDelay(pdMS_TO_TICKS(120));   // datasheet: wait after SLPOUT before the next command
+}
 
 // Flush watchdog: when the SPI driver cannot queue a frame (no internal DMA memory for the bounce
 // buffer: "spi transmit (queue) color failed"), the LVGL port never reports the flush as done and
@@ -156,6 +168,8 @@ esp_err_t display_init(lv_display_t **out_disp)
     // (psram_dma_direct is no way out: at 80 MHz QSPI the DMA underflows reading PSRAM.)
     io_cfg.trans_queue_depth = 3;
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)LCD_HOST, &io_cfg, &io));
+
+    s_io = io;
 
     st77916_vendor_config_t vendor = {
         .init_cmds = knob_lcd_init_cmds,

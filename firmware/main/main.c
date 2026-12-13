@@ -38,6 +38,18 @@ static void on_knob(int steps) { ui_on_knob(steps); }
 // report link changes, and put an empty knob into deep sleep before the cell is drained.
 #define EMPTY_MV       3400
 #define EMPTY_SAMPLES  6          // 30 s below EMPTY_MV
+#define CABLE_CHECK_S  60         // asleep: look for the cable this often
+
+// Deep sleep on the battery (#18, #22). The knob wakes it; a timer looks for the cable, which has no wake pin.
+// Never with a USB host: deep sleep drops USB-Serial-JTAG off the bus (no BOOT button).
+static void deep_sleep(void)
+{
+    rtc_gpio_pullup_en(PIN_KNOB_A);
+    rtc_gpio_pullup_en(PIN_KNOB_B);
+    esp_sleep_enable_ext1_wakeup((1ULL << PIN_KNOB_A) | (1ULL << PIN_KNOB_B), ESP_EXT1_WAKEUP_ANY_LOW);
+    esp_sleep_enable_timer_wakeup(CABLE_CHECK_S * 1000000ULL);
+    esp_deep_sleep_start();
+}
 static void power_task(void *arg)
 {
     bool last_ext = true, last_alive = false;
@@ -53,7 +65,8 @@ static void power_task(void *arg)
                 ESP_LOGI(TAG, "%s (%d mV)", b.ext ? "external power" : "on battery", b.mv);
                 wifi_link_power(!b.ext);
                 // Battery saver (#20): 160 MHz and a 60 % backlight cap; the cable gets full speed.
-                esp_pm_config_t pm = { .max_freq_mhz = b.ext ? 240 : 160, .min_freq_mhz = b.ext ? 240 : 160 };
+                // min 80: only reached while the UI drops its CPU lock (dark screen on the battery, #22).
+                esp_pm_config_t pm = { .max_freq_mhz = b.ext ? 240 : 160, .min_freq_mhz = 80 };
                 esp_pm_configure(&pm);
                 display_set_backlight_cap(b.ext ? 0 : 60);
             }
@@ -77,16 +90,19 @@ static void power_task(void *arg)
         last_link = link;
 
         empty = (!b.ext && b.avg_mv && b.avg_mv < EMPTY_MV) ? empty + 1 : 0;
-        if (empty >= EMPTY_SAMPLES && !proto_usb_alive() && esp_timer_get_time() > 60LL * 1000 * 1000) {
-            // Never with a USB host: deep sleep drops USB-Serial-JTAG off the bus (no BOOT button).
-            ESP_LOGW(TAG, "battery empty (%d mV): deep sleep, turn the knob to wake", b.avg_mv);
-            ui_battery_empty();
-            vTaskDelay(pdMS_TO_TICKS(4000));
-            display_set_brightness(0);
-            rtc_gpio_pullup_en(PIN_KNOB_A);
-            rtc_gpio_pullup_en(PIN_KNOB_B);
-            esp_sleep_enable_ext1_wakeup((1ULL << PIN_KNOB_A) | (1ULL << PIN_KNOB_B), ESP_EXT1_WAKEUP_ANY_LOW);
-            esp_deep_sleep_start();
+        bool flat = empty >= EMPTY_SAMPLES && esp_timer_get_time() > 60LL * 1000 * 1000;
+        if (!b.ext && !proto_usb_alive() && (flat || ui_sleep_due())) {
+            if (flat) {
+                ESP_LOGW(TAG, "battery empty (%d mV): deep sleep, turn the knob to wake", b.avg_mv);
+                ui_battery_empty();
+                vTaskDelay(pdMS_TO_TICKS(4000));
+            } else {
+                ESP_LOGI(TAG, "idle on battery: deep sleep, turn the knob to wake");
+            }
+            wifi_link_kick();   // close the host socket cleanly: the daemon reconnects at once after the wake
+            vTaskDelay(pdMS_TO_TICKS(200));
+            ui_sleep();
+            deep_sleep();
         }
     }
 }
@@ -110,6 +126,12 @@ static void report_last_panic(void)
 
 void app_main(void)
 {
+    // The once-a-minute cable check: still on the battery means back to sleep before anything else starts.
+    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
+        battery_init();
+        if (!battery_on_cable()) deep_sleep();
+    }
+
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();

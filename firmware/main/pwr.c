@@ -6,7 +6,7 @@
 #include <string.h>
 
 #include "esp_heap_caps.h"
-#include "esp_pm.h"
+#include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -81,8 +81,7 @@ static void sampler(void *arg)
                 }
             }
         }
-        esp_pm_config_t pm;
-        int mhz = esp_pm_get_configuration(&pm) == ESP_OK ? pm.max_freq_mhz : 0;   // fails without PM: not fatal
+        int mhz = (int)esp_rom_get_cpu_ticks_per_us();   // current clock: 80 while dark on the battery
         wifi_ap_record_t ap;
         int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
         battery_state_t b = battery_state();

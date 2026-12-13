@@ -7,6 +7,7 @@
 #include "board.h"
 
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -89,6 +90,9 @@ esp_err_t knob_init(knob_cb_t cb)
 {
     s_cb = cb;
     s_q = xQueueCreate(64, sizeof(int8_t));
+    // After a deep-sleep wake the two pins are still routed to the RTC block (#22).
+    rtc_gpio_deinit(PIN_KNOB_A);
+    rtc_gpio_deinit(PIN_KNOB_B);
     gpio_config_t io = {
         .pin_bit_mask = (1ULL << PIN_KNOB_A) | (1ULL << PIN_KNOB_B),
         .mode = GPIO_MODE_INPUT,

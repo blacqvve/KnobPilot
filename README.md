@@ -22,7 +22,7 @@ Firmware in `firmware/` (ESP-IDF 5.5, LVGL 9), a Python daemon on the computer i
 
 ## Wireless
 
-With a battery fitted the knob works without the cable. Once, with the cable plugged in: `knobpilot wifi set` (asks for the network and password). From then on, unplug it and the daemon finds it over Wi-Fi; plug it back in and it switches to the cable by itself. The knob shows its own battery on the Battery page, warns at 20 % and 10 %, turns the screen off sooner on battery and sleeps when empty (turn the knob to wake). `knobpilot wifi` shows the state, `knobpilot wifi off` forgets the network.
+With a battery fitted the knob works without the cable. Once, with the cable plugged in: `knobpilot wifi set` (asks for the network and password). From then on, unplug it and the daemon finds it over Wi-Fi; plug it back in and it switches to the cable by itself. The knob shows its own battery on the Battery page, warns at 20 % and 10 %, turns the screen off sooner on battery, goes to deep sleep after 10 minutes untouched or when empty (turn the knob to wake; [docs/BATTERY.md](docs/BATTERY.md)). `knobpilot wifi` shows the state, `knobpilot wifi off` forgets the network.
 
 ## macOS menu bar app (SwiftUI)
 

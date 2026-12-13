@@ -24,6 +24,7 @@
 #include "esp_system.h"
 #include "nvs.h"
 #include "esp_log.h"
+#include "esp_pm.h"
 #include "mbedtls/base64.h"
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
@@ -369,6 +370,8 @@ static uint32_t s_idle_ms = 30000;
 static uint32_t s_off_ms = 10 * 60 * 1000;   // idle -> backlight off (0 = never)
 #define BAT_IDLE_MS (15 * 1000)               // idle face after 15 s at most on the battery (#20)
 #define BAT_OFF_MS (60 * 1000)                // ... capped to this while on the battery (#18)
+#define BAT_SLEEP_MS (10 * 60 * 1000)         // untouched this long on the battery: deep sleep (#22)
+static esp_pm_lock_handle_t s_cpu_lock;       // full CPU speed; released while dark on the battery
 static bool s_kb_ext = true;                  // knob on external power (cable or charger)
 static uint32_t s_idle_since;                 // lv_tick when the idle face (or last wake-up of it) began
 static bool s_backlight_off;
@@ -2143,8 +2146,15 @@ static void refr_pace(void)
         // LVGL restarts its own refresh timer on every invalidation (the idle clock label did, once a second),
         // so pausing the timer is not enough: switch invalidation off while dark, redraw everything on return.
         lv_display_enable_invalidation(NULL, !pause);
-        if (pause) lv_timer_pause(rt);
-        else { lv_timer_resume(rt); lv_obj_invalidate(lv_screen_active()); }
+        if (pause) {
+            lv_timer_pause(rt);
+            esp_pm_lock_release(s_cpu_lock);   // 80 MHz while there is nothing to draw (#22)
+        } else {
+            esp_pm_lock_acquire(s_cpu_lock);
+            display_panel_sleep(false);
+            lv_timer_resume(rt);
+            lv_obj_invalidate(lv_screen_active());
+        }
     }
     if (s_refr_cur != want) { s_refr_cur = want; lv_timer_set_period(rt, want); }
     // Touch is polled over I2C by an LVGL timer (60/s by default): 10/s is plenty to catch a wake-up tap.
@@ -2171,6 +2181,8 @@ static void idle_timer_cb(lv_timer_t *t)
     refr_pace();
     if (s_idle_on) {
         if (!s_backlight_off || s_kb_ext) idle_refresh();   // dark on the battery: nothing is drawn, nothing to update (#20)
+        // Once the fade-out is over the panel itself sleeps too (#22).
+        if (!s_kb_ext && s_backlight_off && !lv_anim_get(&s_bright_key, anim_bright_cb)) display_panel_sleep(true);
         uint32_t now = lv_tick_get();
         if (now - last_orbit >= ORBIT_STEP_MS) {
             last_orbit = now;
@@ -2192,6 +2204,7 @@ static void idle_timer_cb(lv_timer_t *t)
 
 static void build_idle(void)
 {
+    if (esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "ui", &s_cpu_lock) == ESP_OK) esp_pm_lock_acquire(s_cpu_lock);
     // Created first on the top layer so the toast and the approval overlay stay above it.
     s_idle = lv_obj_create(lv_layer_top());
     lv_obj_set_size(s_idle, 360, 360);
@@ -4572,7 +4585,10 @@ void ui_on_host_msg(const cJSON *m)
         s_idle_ms = (uint32_t)json_int(m, "s", 30) * 1000;
         if (json_has(m, "off")) s_off_ms = (uint32_t)json_int(m, "off", 600) * 1000;
     }
-    else if (strcmp(t, "brightness") == 0) display_set_brightness(json_int(m, "v", 80));
+    else if (strcmp(t, "brightness") == 0) {
+        if (s_idle_on && s_backlight_off) s_idle_saved_bright = json_int(m, "v", 80);   // dark stays dark
+        else display_set_brightness(json_int(m, "v", 80));
+    }
     else ESP_LOGD(TAG, "unknown msg %s", t);
     lvgl_port_unlock();
 }
@@ -4622,4 +4638,22 @@ void ui_battery_empty(void)
         toast_show_ms("Battery empty", "Sleeping. Turn the knob to wake.", C_RED, 10000);
     }
     lvgl_port_unlock();
+}
+
+bool ui_sleep_due(void)
+{
+    lvgl_port_lock(0);
+    bool due = s_ui_ready && !s_kb_ext && s_idle_on && s_backlight_off && !s_ask_count && !s_game_on &&
+               lv_display_get_inactive_time(NULL) > BAT_SLEEP_MS;
+    lvgl_port_unlock();
+    return due;
+}
+
+void ui_sleep(void)
+{
+    lvgl_port_lock(0);
+    lv_anim_delete(&s_bright_key, anim_bright_cb);
+    display_set_brightness(0);
+    display_panel_sleep(true);
+    touch_lowpower(true);
 }
