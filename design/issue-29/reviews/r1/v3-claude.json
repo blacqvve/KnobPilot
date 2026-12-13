@@ -1,0 +1,131 @@
+{
+ "akis_puani": 3,
+ "gorev_puanlari": [
+  {
+   "gorev": "T1",
+   "puan": 4,
+   "not": "0 tık. 'Waking up' ve 'Joining Wi-Fi…' rozeti okunuyor. Ama rozet küçük ve en altta. Ortadaki '--' ile 'Waiting for music' cihazın uyandığını değil, müzik beklediğini düşündürüyor."
+  },
+  {
+   "gorev": "T2",
+   "puan": 2,
+   "not": "Görüntüde aşama sayısı ya da sırası yok. Aşama 1, 2 ve 3'te yaydaki mavi parça aynı; yalnız rozet metni değişiyor. Kaç adım kaldığı anlaşılamıyor. Tablodaki '0 tık'ın görselde karşılığı yok."
+  },
+  {
+   "gorev": "T3",
+   "puan": 3,
+   "not": "'No computer · is it on?' sorunun bilgisayar tarafında olduğunu söylüyor. Daemon çalışmıyorsa doğru yönerge ancak 20 sn sonra 'Start KnobPilot app' olarak geliyor ve uygulamanın nerede başlatılacağı yazmıyor."
+  },
+  {
+   "gorev": "T4",
+   "puan": 4,
+   "not": "Ses '--' kalıyor, turuncu parça ve 'Not ready yet' çıkıyor. Aynı ses değeri ekranda görünmediği için kanıt '--'. Çevirme sırasında aşama bilgisi kayboluyor."
+  },
+  {
+   "gorev": "T5",
+   "puan": 3,
+   "not": "Kaydırılabildiğini yalnız 'swipe for pages' yazan tek karede görüyorum. Diğer bağlanma ve hata karelerinde ipucu ya da sayfa göstergesi yok, ipucunun ne zaman çıktığı belli değil."
+  },
+  {
+   "gorev": "T6",
+   "puan": 5,
+   "not": "Büyük '62', dolu yay ve yeşil 'Connected' hazır olduğunu gösteriyor. Tek çevirmeyle ses açılır."
+  }
+ ],
+ "akis_bulgulari": [
+  {
+   "ciddiyet": "önemli",
+   "sorun": "İlerleme görünmüyor. Kullanıcı kaçıncı aşamada olduğunu ve kaç aşama kaldığını bilemiyor.",
+   "kanit": "v3-akis: 'Aşama 1', 'Aşama 2' ve 'Aşama 3' karelerinde yaydaki mavi parça aynı yerde ve aynı boyda. Ekranda adım göstergesi yok.",
+   "oneri": "Rozetin hemen üstüne 3 nokta ya da 3 kısa segment koy (Wi-Fi, Computer, Sync): biten dolu, süren yanıp sönen, bekleyen boş. Yüzde kullanma."
+  },
+  {
+   "ciddiyet": "önemli",
+   "sorun": "O an en önemli bilgi olan durum, ekranın en küçük ve en altta duran öğesi. Orta alanı boş yer tutucular kaplıyor.",
+   "kanit": "Tüm bağlanma karelerinde ortada soluk 'VOLUME', '--' ve 'Waiting for music' var. Durum yalnız alttaki yaklaşık 14 px'lik rozette.",
+   "oneri": "Bağlanırken durum metnini orta alana en az 16–18 px olarak al. Ses iskeletini ancak veri gelince göster ya da '--' yerine aşama adını yaz."
+  },
+  {
+   "ciddiyet": "önemli",
+   "sorun": "'Waiting for music' yanlış neden söylüyor. Müzik çalınması gerekiyormuş gibi okunuyor ve rozetle çelişiyor.",
+   "kanit": "'Joining Wi-Fi…', 'Wi-Fi not found' ve 'No computer · is it on?' karelerinin hepsinde ortada 'Waiting for music' yazıyor.",
+   "oneri": "Bağlantı kurulana kadar bu satırı gizle. Parça adı yalnız veri geldiğinde görünsün."
+  },
+  {
+   "ciddiyet": "önemli",
+   "sorun": "Kaydırarak beklemeden geçme yolu çoğu durumda keşfedilemiyor.",
+   "kanit": "'swipe for pages' yalnız 'Beklemeden gezme' karesinde var. Diğer bağlanma ve hata karelerinde sayfa noktası ya da ipucu yok.",
+   "oneri": "Bağlanma ve hata durumlarının hepsinde altta sabit sayfa noktaları göster. Metin ipucunu 3–4 sn sonra nötr gri olarak ekle."
+  }
+ ],
+ "ekranlar": [
+  {
+   "ekran": "v3-akis",
+   "puan": 3,
+   "bulgular": [
+    {
+     "ciddiyet": "önemli",
+     "sorun": "Dönen yükleme parçası ses yayının üzerinde ve ses rengiyle aynı mavi. Bir anlık bakışta ses seviyesi göstergesi sanılabilir.",
+     "kanit": "Aşama 1–3 karelerinde yayın tepesinde mavi parça var. 'Hazır' karesinde aynı yay ve aynı mavi ses %62'yi gösteriyor.",
+     "oneri": "Yükleme hareketini ses yayından ayır: daha ince bir iç halka ya da rozetin içinde dönen nokta kullan. Ses yayı veri gelene kadar boş kalsın."
+    },
+    {
+     "ciddiyet": "küçük",
+     "sorun": "Soluk metinler siyah zeminde zor okunuyor. Kısık ekranda ve uzaktan kaybolur.",
+     "kanit": "'0 sn' ve 'Aşama 1' karelerinde 'VOLUME', '--' ve 'Waiting for music' koyu gri.",
+     "oneri": "Kalacak metinlerde karşıtlığı en az 4,5:1 yap. Bilgi taşımayan yer tutucuları kaldır."
+    },
+    {
+     "ciddiyet": "küçük",
+     "sorun": "Çevirince aşama bilgisi 'Not ready yet' ile yer değiştiriyor. Kullanıcı neyin hazır olmadığını ve ne aşamada olunduğunu o an göremiyor.",
+     "kanit": "'Bağlanırken çevirme' karesinde rozet yalnız 'Not ready yet' diyor.",
+     "oneri": "Aşama metnini koru ve kısa süre üstüne 'Volume locked' gibi ikinci bir satır ekle."
+    },
+    {
+     "ciddiyet": "soru",
+     "sorun": "'Syncing…' anında parça adı görünürken ses '--'. Parçanın güncel mi yoksa uyku öncesinden mi kaldığı ekrandan anlaşılmıyor.",
+     "kanit": "'Aşama 3 · Veri' karesinde 'Midnight City / M83' var, ses yok.",
+     "oneri": "Parça adını yalnız bu oturumda bilgisayardan geldiyse göster."
+    }
+   ]
+  },
+  {
+   "ekran": "v3-sorun",
+   "puan": 3,
+   "bulgular": [
+    {
+     "ciddiyet": "önemli",
+     "sorun": "Uyarı metni hangi bilgisayarda ne yapılacağını söylemiyor. 'KnobPilot app' cihazın kendisiyle karışabilir. 8 sn'deki mesajla 20 sn'deki mesaj farklı sorunlar anlatıyor.",
+     "kanit": "'Bilgisayar yok (8 sn)': 'No computer · is it on?'. '20 sn sonra': 'Start KnobPilot app'.",
+     "oneri": "İki satırlı tek mesaj kullan: 'Can't reach ucanpc' ve altında 'Is it on? Start KnobPilot there'. 8 sn'den itibaren aynı kalsın."
+    },
+    {
+     "ciddiyet": "önemli",
+     "sorun": "Hata durumları bağlanma iskeletiyle neredeyse aynı görünüyor. Fark yalnız küçük rozetteki nokta ve metin. Renk ciddiyeti de tutarsız.",
+     "kanit": "Başlıkta 'Rozet ve yay rengi sorunu söyler' yazıyor, ama 'Ağ yok', 'Bilgisayar yok' ve '20 sn' karelerinde yay renksiz. Nokta 8 sn'de kırmızı, 20 sn'de turuncu, 'No Wi-Fi' karesinde gri.",
+     "oneri": "Hata durumunda orta alanı hata başlığı ve yapılacak işle değiştir. Kullanıcıdan eylem bekleyen tüm durumlarda aynı uyarı rengini ve aynı renkte bir yay parçasını kullan."
+    },
+    {
+     "ciddiyet": "önemli",
+     "sorun": "Wi-Fi hatasında ağ adı hata mesajından kopuk duruyor. Ne yapılacağı ve yeniden denendiği yazmıyor.",
+     "kanit": "'Ağ yok (8 sn)' karesinde en üstte turuncu 'Evim-5G', en altta 'Wi-Fi not found'. Altyazıdaki 'yeniden denenir' ekranda yok.",
+     "oneri": "Birlikte yaz: 'Evim-5G not found' ve altında 'Retrying · or plug in USB'."
+    },
+    {
+     "ciddiyet": "küçük",
+     "sorun": "Gezinme ipucu uyarı rengiyle yazılmış ve hata ağ adıyla aynı yerde duruyor. Sorun varmış gibi okunuyor.",
+     "kanit": "'Beklemeden gezme' karesinde turuncu 'swipe for pages'. 'Ağ yok' karesinde aynı konumda turuncu 'Evim-5G'.",
+     "oneri": "İpucunu nötr gri yap ve altta sayfa noktalarıyla birlikte göster."
+    },
+    {
+     "ciddiyet": "soru",
+     "sorun": "Uzun ağ adı yuvarlak ekranın dar üst kısmında taşabilir ya da kırpılabilir.",
+     "kanit": "'Evim-5G' yayın hemen altında, dairenin dar bölümünde tek satır duruyor.",
+     "oneri": "Ağ adını orta alana al, en çok genişlik belirle ve sonunu '…' ile kısalt."
+    }
+   ]
+  }
+ ],
+ "ozet": "En büyük sorun, bağlanırken ilerlemenin görünmemesi ve asıl durumun alttaki küçük rozete sıkışması; orta alandaki 'Waiting for music' de yanıltıyor. İlk iş, bu yer tutucuları kaldırıp orta alana durum ya da hata metniyle 3 adımlı bir aşama göstergesi koymak.",
+ "inceleyici": "claude"
+}

@@ -1,0 +1,119 @@
+{
+ "akis_puani": 3.5,
+ "gorev_puanlari": [
+  {
+   "gorev": "T1",
+   "puan": 5,
+   "not": "0 tık. \"Waking up\", ardından \"Joining Wi-Fi\" / \"Finding computer\" / \"Syncing\" büyük başlık ve simgeyle tek bakışta okunuyor."
+  },
+  {
+   "gorev": "T2",
+   "puan": 3,
+   "not": "0 tık. Üç dilim ve renkleri görülüyor, ama ekranda aşama sayısı ya da sırası yazmıyor. Dilimlerin Wi-Fi, bilgisayar ve veri olduğu yalnız tasarım başlığından anlaşılıyor. Dilim içindeki kısmi mavi yay yüzde gibi okunabilir."
+  },
+  {
+   "gorev": "T3",
+   "puan": 3,
+   "not": "0 tık. Bilgisayar tarafı olduğu anlaşılıyor (ikinci dilim ve monitör). Bilgisayar açık ama daemon kapalıysa 8. saniyede yalnız \"is it on and awake?\" soruluyor; uygulamayı başlatma önerisi 20. saniyede geliyor."
+  },
+  {
+   "gorev": "T4",
+   "puan": 4,
+   "not": "0 tık. \"volume unchanged\" açık. Başlık \"Not ready yet\" o anki aşamayı örtüyor, düğme simgesi de güç simgesi gibi görünüyor."
+  },
+  {
+   "gorev": "T5",
+   "puan": 3,
+   "not": "1 tık. Normal aşama ekranlarının hiçbirinde \"tap to skip\" yok; yalnız hata ve çevirme durumlarında görünüyor. Geçtikten sonra Battery sayfasına nasıl gidileceği gösterilmemiş."
+  },
+  {
+   "gorev": "T6",
+   "puan": 4,
+   "not": "1 çevirme. Yeşil halka ve \"Ready\" belli, ancak 400 ms içinde alt satır okunamaz. Geçişten sonraki Home ekranı görüntülerde yok."
+  }
+ ],
+ "akis_bulgulari": [
+  {
+   "ciddiyet": "önemli",
+   "sorun": "Atlama yolu normal bağlanma sırasında görünmüyor. Beklemek istemeyen kullanıcı dokunabileceğini ancak hata çıkınca ya da düğmeyi çevirince öğreniyor.",
+   "kanit": "v1-akis: \"Waking up\", \"Joining Wi-Fi\", \"Finding computer\" ve \"Syncing\" ekranlarında \"tap to skip\" yok; yalnız \"Not ready yet\" ekranında var.",
+   "oneri": "\"tap to skip\" yazısını yaklaşık 2 sn'den uzun süren her aşamada aynı konumda göster. Hızlı bağlanmada hiç görünmez."
+  },
+  {
+   "ciddiyet": "önemli",
+   "sorun": "Atlayınca sorunun hangi tarafta olduğu kayboluyor. Rozet Wi-Fi, bilgisayar ve uygulama sorunlarını ayırmıyor.",
+   "kanit": "v1-sorun \"Dokunup geçince\": rozette yalnız \"Offline · retrying\" yazıyor.",
+   "oneri": "Rozete nedeni yaz: \"No Wi-Fi · retrying\", \"No computer · retrying\", \"Connecting…\". Rozete dokununca halka ekranı geri gelsin."
+  },
+  {
+   "ciddiyet": "küçük",
+   "sorun": "Sorun rengi durumdan duruma tutarsız. Aynı \"bilgisayar yok\" sorunu önce kırmızı, 20 sn sonra turuncu simgeyle gösteriliyor ve düzelmiş ya da hafiflemiş gibi okunuyor. Atlayınca da turuncu nokta oluyor. Turuncu ayrıca \"çevirdin ama hazır değil\" için kullanılıyor.",
+   "kanit": "v1-sorun: \"No computer\" simgesi kırmızı, \"Still looking\" simgesi turuncu ama dilim kırmızı. v1-akis: \"Not ready yet\" turuncu.",
+   "oneri": "Kırmızıyı takılan aşama için (simge, dilim, rozet noktası) sabit tut. Turuncuyu yalnız geçici uyarıya ayır."
+  }
+ ],
+ "ekranlar": [
+  {
+   "ekran": "v1-akis (bağlanma akışı)",
+   "puan": 4,
+   "bulgular": [
+    {
+     "ciddiyet": "önemli",
+     "sorun": "Kaç aşama olduğu ve hangisinde bulunulduğu yazıyla söylenmiyor. Kullanıcı etiketsiz, alt-sağ-sol yerleşimli yayların sırasını kendisi çözmek zorunda.",
+     "kanit": "Aşama ekranlarında yalnız başlık ve ağ ya da bilgisayar adı var; üç yayda numara veya simge yok.",
+     "oneri": "Alt satırın altına üç nokta ya da \"2 of 3\" ekle."
+    },
+    {
+     "ciddiyet": "küçük",
+     "sorun": "Aktif dilimdeki kuyruklu kısa yay durağan bakışta kısmi doluluk, yani yüzde gibi okunabiliyor. Görev bağlamı uydurma ilerleme istemiyor.",
+     "kanit": "\"Joining Wi-Fi\" ve \"Syncing\" dilimlerinde yayın bir bölümü mavi dolu.",
+     "oneri": "Aktif dilimin tamamını soluk mavi yap, üzerinde ışığı ileri geri gezdir. Böylece dolum algısı oluşmaz."
+    },
+    {
+     "ciddiyet": "küçük",
+     "sorun": "Çevirme uyarısında gösterilen simge güç düğmesi gibi okunuyor. Kullanıcı kapatma ya da uyutma ile ilgili sanabilir. Aynı simge uyanışta da kullanılıyor.",
+     "kanit": "\"Not ready yet\" ve \"Waking up\" ekranlarında üstü çizgili daire.",
+     "oneri": "Çevirme uyarısında çevirme okları olan bir düğme ya da kilit simgesi kullan."
+    },
+    {
+     "ciddiyet": "soru",
+     "sorun": "\"Ready\" 400 ms sürüyorsa \"ucanpc · 2.4 s\" okunamaz. Süre bilgisi kullanıcıya bir eylem de sağlamıyor. Bu sırada düğme çevrilirse sesin hemen değişip değişmediği gösterilmiyor.",
+     "kanit": "\"Hazır (400 ms)\" ekranı.",
+     "oneri": "Süreyi kaldır. \"Ready\" göründüğü andan itibaren çevirmeyi sese uygula."
+    }
+   ]
+  },
+  {
+   "ekran": "v1-sorun (sorun durumları)",
+   "puan": 3,
+   "bulgular": [
+    {
+     "ciddiyet": "önemli",
+     "sorun": "Daemon kapalı durumunda doğru eylem geç geliyor. Bilgisayarı açık olan kullanıcıya 8. saniyede yalnız bilgisayarın açık olup olmadığı soruluyor.",
+     "kanit": "\"No computer / is it on and awake?\" (8 sn) ve \"start KnobPilot app\" (20 sn) ayrı ekranlar.",
+     "oneri": "8. saniyeden itibaren ikisini birlikte yaz: \"No computer\" / \"PC on? KnobPilot running?\"."
+    },
+    {
+     "ciddiyet": "önemli",
+     "sorun": "Atlanmış Home'da \"Waiting for music\", bağlantı yok yerine müzik çalmıyor gibi okunuyor. Kullanıcı sorunu oynatıcıda arayabilir.",
+     "kanit": "\"Dokunup geçince\": \"VOLUME -- / Waiting for music\".",
+     "oneri": "Bu satırı \"Not connected\" yap. Çevirince \"Offline, volume unchanged\" göster."
+    },
+    {
+     "ciddiyet": "soru",
+     "sorun": "20 sn sonrasında yeniden denemenin sürüp sürmediği belli değil. Animasyon duruyor ve \"retrying\" yazısı kalkıyor.",
+     "kanit": "\"Still looking\" altında yalnız \"tap to skip\"; önceki ekranlarda \"retrying · tap to skip\".",
+     "oneri": "Deneme sürüyorsa \"retrying · tap to skip\" yazısını koru."
+    },
+    {
+     "ciddiyet": "küçük",
+     "sorun": "USB durumunda \"connecting\" neye bağlanıldığını söylemiyor. Wi-Fi dilimi de Wi-Fi kullanılmadığı halde yeşil \"tamam\" görünüyor.",
+     "kanit": "\"Kablo takılı\": \"USB cable / connecting\", ilk dilim yeşil.",
+     "oneri": "Başlığı \"Finding computer\", alt satırı \"over USB\" yap."
+    }
+   ]
+  }
+ ],
+ "ozet": "En büyük sorun, çıkış yolunun ve doğru eylemin geç ya da hiç görünmemesi: normal aşamalarda \\\"tap to skip\\\" yok, daemon kapalıyken uygulamayı başlatma önerisi 20 sn sonra geliyor, atlayınca da neden kayboluyor. İlk iş olarak bu üç metni düzelt (atlama ipucu, 8. saniyede uygulama önerisi, nedenli rozet), sonra aşama sırasını yazıyla göster.",
+ "inceleyici": "claude"
+}
