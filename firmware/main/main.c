@@ -78,8 +78,8 @@ static void power_task(void *arg)
             // ip: the daemon remembers it, so it finds the knob even when a firewall eats the beacon.
             char ip[16];
             wifi_link_ip(ip, sizeof(ip));
-            if (alive) proto_sendf("bat", "\"mv\":%d,\"pct\":%d,\"ext\":%d,\"link\":\"%s\",\"ip\":\"%s\"", b.mv, b.pct,
-                                   b.ext, proto_link_name(), ip);
+            if (alive) proto_sendf("bat", "\"mv\":%d,\"pct\":%d,\"ext\":%d,\"ext_s\":%d,\"link\":\"%s\",\"ip\":\"%s\"",
+                                   b.mv, b.pct, b.ext, b.ext_s, proto_link_name(), ip);
         }
         // Cable or Wi-Fi: say so when the computer goes away or comes back over the air.
         if (link == LINK_WIFI && last_link != LINK_WIFI) ui_link_event(UI_LINK_WIFI);

@@ -56,7 +56,6 @@ class Daemon:
         self.bat_log = BatteryLog()
         self._dark = False
         self._pwr_every = 0   # power analysis (#20): seconds between samples, 0 = off
-        self._last_pct: Optional[int] = None   # knob percent last measured on the battery
         self._page = ""                    # page the knob shows, for the drain report
         self.knob_bat: dict = {}           # last {"t":"bat"} from the knob: mv, pct, ext, link (#18)
         self._wifi_fut: Optional[asyncio.Future] = None
@@ -154,11 +153,7 @@ class Daemon:
             self.bat_log.knob(m, self._page)
             if not IS_MAC and "pct" in m and "ext" in m:   # Omarchy Gadget Batteries plugin shows the knob too
                 from . import battery_log
-                if int(m["pct"]) >= 0 and not m["ext"]:
-                    self._last_pct = int(m["pct"])
-                if self._last_pct is None:
-                    self._last_pct = battery_log.last_known_pct(battery_log.load(self.bat_log.path))
-                battery_log.write_external(m, self._last_pct)
+                battery_log.write_external(m)
             if m.get("ip"):
                 self.device.remember_ip(str(m["ip"]))
         elif t in ("wifi", "wifi_scan"):

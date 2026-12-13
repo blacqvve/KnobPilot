@@ -190,22 +190,33 @@ EXTERNAL_ID = "knobpilot"
 EXTERNAL_TTL = 150   # s: the knob reports every 30 s; later it shows as offline
 
 
-def last_known_pct(recs: list) -> int:
-    """Newest knob percent measured on the battery (the cable hides it), -1 if never."""
-    for r in reversed(recs):
-        if r.get("k") == "knob" and not r.get("ext") and r.get("pct", -1) >= 0:
-            return int(r["pct"])
-    return -1
+CHG_FULL_MIN = 120   # as in firmware/main/hw.h: estimated 0 -> 100 % on the cable
 
 
-def write_external(m: dict, last_pct: int, path: Path = EXTERNAL, now: Optional[float] = None) -> bool:
-    """Put the knob into the plugin's external file, keeping other writers' entries. False when there is no percent."""
-    pct = int(m.get("pct", -1))
-    if pct < 0:
-        pct = last_pct   # on the cable: the last percent measured on the battery
+def _cable_time(mins: int) -> str:
+    """Time on the cable, worded like the knob's own Battery page (#24)."""
+    if mins < 60:
+        return f"{mins}m"
+    if mins < 1440:
+        return f"{mins // 60}h {mins % 60:02d}m"
+    return f"{mins // 1440}d {mins // 60 % 24}h"
+
+
+def write_external(m: dict, path: Path = EXTERNAL, now: Optional[float] = None) -> bool:
+    """Put the knob into the plugin's external file, keeping other writers' entries. False when there is no percent.
+
+    The plugin has no field for free text, so the time on the cable (#24) goes in the name.
+    """
+    pct, ext = int(m.get("pct", -1)), bool(m.get("ext"))
+    name = "KnobPilot"
+    if ext and "ext_s" in m:
+        mins = int(m["ext_s"]) // 60
+        name += f" · {_cable_time(mins)}"
+        if pct < 0:   # never measured: at least what the time on the cable put in, as the knob shows it
+            pct = min(99, mins * 100 // CHG_FULL_MIN)
     if pct < 0:
         return False
-    entry = {"id": EXTERNAL_ID, "name": "KnobPilot", "kind": "tablet", "pct": pct, "charging": bool(m.get("ext")),
+    entry = {"id": EXTERNAL_ID, "name": name, "kind": "tablet", "pct": pct, "charging": ext,
              "ts": round(now or time.time()), "ttl": EXTERNAL_TTL}
     try:
         try:

@@ -47,7 +47,7 @@ Lines that do not start with `{` (ROM boot text) are ignored by the host. Firmwa
 | `pwr` | `dt` ms, `mhz`, `c0`/`c1` core busy per mille, `top` [[task,per mille]x3], `fps` frames/s, `touch` reads/s, `knob` timer ticks/s, `hap` effects, `txb`/`rxb` B/s, `rxm` msg/s, `scr` lit/dim/dark/game, `bl` %, `ref` refresh ms, `mv`/`avg`, `ext`, `link`, `rssi`, `heap` internal free, `page` | Power analysis sample (#20), only while the host asked for it with `{"t":"pwr","on":1,"s":5}` (1-60 s; `on` 0 stops). `knobpilot power on/watch/mark/report` drives it; samples go to `~/.knobpilot/power.jsonl` |
 | `menu` | `open` 1 | main menu opened (informational; the host ignores it) |
 | `theme_mode` | `auto` bool, `id` (stock theme id when `auto` is false) | theme picked on the knob's Theme page; also sent after `hello` |
-| `bat` | `mv`, `pct` (-1 = unknown), `ext` 1 = on external power, `link` usb/wifi, `ip` Wi-Fi address or "" | knob battery, every 30 s and on change |
+| `bat` | `mv`, `pct` (-1 = unknown), `ext` 1 = on external power, `ext_s` seconds on it, `link` usb/wifi, `ip` Wi-Fi address or "" | knob battery, every 30 s and on change |
 | `pong` | `bat_mv` | reply to `ping` |
 | `log` | `m` | firmware log line |
 | `art_retry` | `id` | cover arrived incomplete; host resends |

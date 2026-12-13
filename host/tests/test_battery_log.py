@@ -41,12 +41,17 @@ def test_devices_and_format(tmp_path):
 
 
 def test_external_file_keeps_other_entries(tmp_path):
+    import json
     f = tmp_path / "external.json"
     f.write_text('[{"id":"speaker","name":"Kitchen","pct":50},{"id":"knobpilot","name":"old","pct":1}]')
-    assert bl.write_external({"pct": -1, "ext": 1}, 63, f, now=1000)   # cable: last measured percent, charging
-    import json
+    assert bl.write_external({"pct": 63, "ext": 1, "ext_s": 3900}, f, now=1000)
     d = json.loads(f.read_text())
     assert [e["id"] for e in d] == ["speaker", "knobpilot"]
-    assert d[1]["pct"] == 63 and d[1]["charging"] is True and d[1]["ts"] == 1000
-    assert not bl.write_external({"pct": -1, "ext": 1}, -1, f)   # never measured: nothing to show
-    assert bl.last_known_pct([_k(0, 80), _k(10, 70, ext=1), _k(20, -1, ext=1)]) == 80
+    assert d[1]["name"] == "KnobPilot · 1h 05m" and d[1]["pct"] == 63 and d[1]["charging"] is True and d[1]["ts"] == 1000
+    # Percent unknown on the cable: the lower bound from the charging time, never an old reading.
+    assert bl.write_external({"pct": -1, "ext": 1, "ext_s": 1800}, f)
+    d = json.loads(f.read_text())[1]
+    assert d["name"] == "KnobPilot · 30m" and d["pct"] == 25
+    assert bl.write_external({"pct": 80, "ext": 0, "ext_s": 0}, f)
+    assert json.loads(f.read_text())[1]["name"] == "KnobPilot"
+    assert not bl.write_external({"pct": -1, "ext": 1}, f)   # old firmware, never measured: nothing to show
