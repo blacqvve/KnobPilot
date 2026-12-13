@@ -98,6 +98,8 @@ static volatile bool s_resend;          // a frame was dropped: push every row n
 static esp_lcd_panel_handle_t s_panel;
 static esp_pm_lock_handle_t s_cpu_lock;   // full CPU speed while a frame is rendered and queued
 
+// Tearing: the panel's TE line is not wired to the S3 and its scanline register reads 0 (probed, #30),
+// so writes cannot be timed to the scan; keeping them short is what there is.
 // Direct mode: LVGL redraws only what changed into a whole frame. After the last area the changed rows
 // go out in one push (full width, so they are contiguous in the buffer): a small change keeps the panel
 // write short, which also keeps tearing down.
