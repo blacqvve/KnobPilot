@@ -4511,9 +4511,13 @@ void ui_on_host_msg(const cJSON *m)
 {
     const char *t = json_str(m, "t", "");
     if (strcmp(t, "hello") == 0) {
-        lvgl_port_lock(0);
-        if (json_has(m, "name")) snprintf(s_cn_host, sizeof(s_cn_host), "%s", json_str(m, "name", ""));
-        lvgl_port_unlock();
+        // May arrive before ui_init: LVGL and its lock do not exist yet, and nothing reads the name then.
+        if (json_has(m, "name")) {
+            bool ready = s_ui_ready;
+            if (ready) lvgl_port_lock(0);
+            snprintf(s_cn_host, sizeof(s_cn_host), "%s", json_str(m, "name", ""));
+            if (ready) lvgl_port_unlock();
+        }
         battery_state_t b = battery_state();
         proto_sendf("hello", "\"fw\":\"%s\",\"bat_mv\":%d,\"pct\":%d,\"ext\":%d,\"page\":\"%s\"",
                     KNOBPILOT_FW_VERSION, b.mv ? b.mv : battery_mv(), b.pct, b.ext, PAGES[s_page].name);
