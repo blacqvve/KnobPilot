@@ -36,6 +36,7 @@ void haptic_play(haptic_t kind);
 void haptic_effect(uint8_t effect_id);   // raw DRV2605 library effect 1..123
 
 // battery.c
+#define CHG_FULL_MIN 120   // estimated 0 -> 100 % on the cable
 esp_err_t battery_init(void);   // safe to call twice (the deep-sleep check runs before the rest of the boot)
 bool battery_on_cable(void);    // one raw reading: is there external power right now?
 int battery_mv(void);

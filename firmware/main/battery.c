@@ -74,10 +74,9 @@ int battery_pct_from_mv(int mv)
 // On the cable the cell cannot be read (no fuel gauge or charge pin on this board), so the percent is an
 // estimate: the last value measured on the battery (kept in NVS, it survives a reboot or a flash) plus a
 // linear climb that takes CHG_FULL_MIN minutes for 0 -> 100 %. Real again as soon as the cable is pulled.
-#define CHG_FULL_MIN 120
 #define BAT_NVS_NS   "kp_bat"
 // Not "pct": firmware before #23 could save a false 100 there, and NVS survives a flash. With no saved value the
-// percent is unknown on the cable until the first reading on the battery.
+// percent is unknown on the cable until the first reading on the battery, or a full charge's time on the cable.
 #define BAT_NVS_KEY  "pct2"
 static battery_state_t s_state = { .mv = 0, .avg_mv = 0, .pct = -1, .ext = true };
 static int s_settle;   // samples to skip after leaving the cable (the rail sags, then recovers)
@@ -152,6 +151,8 @@ void battery_poll(battery_state_t *out)
             s_chg_acc -= 1000;
             if (s_state.pct >= 0 && s_state.pct < 100) s_state.pct++;
         }
+        // Kept while it climbs, so a reboot or a flash does not fall back to the value at plug-in.
+        if (s_state.pct >= 0 && (s_state.pct - s_stored >= 5 || (s_state.pct == 100 && s_stored != 100))) pct_store(s_stored = s_state.pct);
     } else {
         s_chg_acc = 0;
         if (was_ext || !s_state.avg_mv) {
@@ -172,6 +173,7 @@ void battery_poll(battery_state_t *out)
     if (s_state.ext && !was_ext) s_ext_from_us = esp_timer_get_time();
     s_state.ext_s = s_state.ext ? (esp_timer_get_time() - s_ext_from_us) / 1000000 : 0;
     s_ext_rtc_s = s_state.ext_s;
+    if (s_state.ext && s_state.ext_s >= CHG_FULL_MIN * 60 && s_state.pct < 0) s_state.pct = 100;   // full wherever it started
     if (out) *out = s_state;
 }
 

@@ -142,7 +142,9 @@ On the battery: Wi-Fi modem sleep, CPU 160 MHz, backlight capped at 60 %, idle f
 row on the Battery page (and in the idle-face line / menu badge), and below 3.4 V for 30 s a "Battery empty" card and
 deep sleep (turn the knob to wake). On the cable Wi-Fi runs at full power and nothing sleeps.
 On the cable the **KnobPilot** row stays with the last known percent and the green charging bolt (the cell cannot be
-measured there, so the value is the one from before plugging in).
+measured there, so the value is an estimate: the one from before plugging in plus a climb of 100 % in 120 min). With no
+value from before (never on the battery since it was cleared) the row shows the least it can be after that time
+on the cable (`12%+`), and `~100%` once the 120 min are over.
 
 **History and report (#19).** The daemon appends the knob's `bat` (at most once a minute unless the percent, cable state or
 page changed, with the page shown and the link) and every peripheral percent change to `~/.knobpilot/battery.jsonl`

@@ -1053,7 +1053,8 @@ static void bt_draw(const cJSON *items)
     lv_obj_clean(s_bt_list);
     s_bt_empty = NULL;
     s_bt_focus = -1;
-    // Lowest battery first (#15): the one that needs a charger is the one you came for.
+    // Lowest battery first (#15): the one that needs a charger is the one you came for. The knob's own row leads
+    // while it charges ("top", #24): sorted by percent it sat below the fold.
     const cJSON *sorted[MAX_BT];
     int cnt = 0;
     const cJSON *it;
@@ -1061,7 +1062,9 @@ static void bt_draw(const cJSON *items)
     {
         if (cnt >= MAX_BT) break;
         int k = cnt++;
-        for (; k > 0 && json_int(sorted[k - 1], "p", 0) > json_int(it, "p", 0); k--) sorted[k] = sorted[k - 1];
+        int key = cJSON_GetObjectItem(it, "top") ? -1 : json_int(it, "p", 0);
+        for (; k > 0 && !cJSON_GetObjectItem(sorted[k - 1], "top") && json_int(sorted[k - 1], "p", 0) > key; k--)
+            sorted[k] = sorted[k - 1];
         sorted[k] = it;
     }
     for (int si = 0; si < cnt; si++) {
@@ -1089,7 +1092,8 @@ static void bt_draw(const cJSON *items)
             row = kit_row(s_bt_list, col, false);
             f = KIT->f1;
             bar_w = kit_inner(s_bt_list, row);
-            name_w = bar_w - (unk ? 104 : est ? 84 : 76);   // bolt + "100%" stay clear on the right
+            // bolt + "100%" stay clear on the right; "charging" is wider than the knob row's own "ut" percent ("99%+")
+            name_w = bar_w - (unk && !cJSON_GetObjectItem(it, "ut") ? 104 : est || unk ? 84 : 76);
         } else {
             row = lv_obj_create(s_bt_list);
             lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
@@ -1149,17 +1153,20 @@ static int s_kb_ext_min;          // minutes on the cable (#24)
 static void bt_render(void)
 {
     cJSON *all = cJSON_CreateArray();
-    if (s_kb_pct >= 0 || s_kb_ext) {   // on the cable with no known percent: "charging" and an empty bar
+    if (s_kb_pct >= 0 || s_kb_ext) {
         cJSON *k = cJSON_CreateObject();
-        // On the cable: how long it has been charging (#24), next to the name. With no percent it takes the
-        // place of "charging" on the right: both do not fit in one row.
+        // On the cable: how long it has been charging (#24), next to the name. With the starting level unknown the
+        // right side still gives a percent: the least it can be after that long ("12%+").
         char name[32] = "KnobPilot", t[16] = "";
         if (s_kb_ext && s_kb_ext_min < 60) snprintf(t, sizeof(t), "%dm", s_kb_ext_min);
         else if (s_kb_ext && s_kb_ext_min < 100 * 60) snprintf(t, sizeof(t), "%dh %02dm", s_kb_ext_min / 60, s_kb_ext_min % 60);
         else if (s_kb_ext && s_kb_ext_min < 100 * 1440) snprintf(t, sizeof(t), "%dd %dh", s_kb_ext_min / 1440, s_kb_ext_min / 60 % 24);
         else if (s_kb_ext) snprintf(t, sizeof(t), "%dd", s_kb_ext_min / 1440);   // at most 7 chars: the row cuts longer
-        if (s_kb_ext && s_kb_pct >= 0) snprintf(name, sizeof(name), "Knob · %s", t);
-        else if (s_kb_ext) cJSON_AddStringToObject(k, "ut", t);
+        if (s_kb_ext) snprintf(name, sizeof(name), "Knob · %s", t);
+        if (s_kb_ext && s_kb_pct < 0) {
+            snprintf(t, sizeof(t), "%d%%+", s_kb_ext_min < CHG_FULL_MIN ? s_kb_ext_min * 100 / CHG_FULL_MIN : 99);
+            cJSON_AddStringToObject(k, "ut", t);
+        }
         cJSON_AddStringToObject(k, "n", name);
         cJSON_AddStringToObject(k, "s", "Knob");
         cJSON_AddNumberToObject(k, "p", s_kb_pct >= 0 ? s_kb_pct : 100);
@@ -1167,6 +1174,7 @@ static void bt_render(void)
         else if (s_kb_ext) cJSON_AddBoolToObject(k, "e", 1);   // estimate: on the cable the cell is not measured
         cJSON_AddStringToObject(k, "k", "bt");
         if (s_kb_ext) cJSON_AddBoolToObject(k, "chg", 1);
+        if (s_kb_ext) cJSON_AddBoolToObject(k, "top", 1);
         cJSON_AddItemToArray(all, k);
     }
     // Emptiest host devices first, so the cap drops a full one rather than the one that needs a charger.
