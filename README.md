@@ -14,7 +14,7 @@ A desk knob for your computer, built on the Waveshare ESP32-S3-Knob-Touch-LCD-1.
 - **Inbox**: chat notifications (Discord, WhatsApp, Slack, ...).
 - **Claude**: running Claude Code sessions, plan limits, context usage.
 - **Approvals**: a Claude Code permission request pops up; turn to Allow / Terminal / Deny. It opens on Terminal and never approves anything by itself.
-- **Jog**: the knob as a scroll / zoom / frame-step / volume wheel for the Mac (tap = next mode, hold = list). Needs Accessibility for `/Applications/KnobPilot.app`; works only while the daemon runs.
+- **Jog**: the knob as a scroll / zoom / frame-step / volume wheel for the computer (tap = next mode, hold = list). On the Mac it needs Accessibility for `/Applications/KnobPilot.app`, on Linux `/dev/uinput` access (set up by `scripts/install-linux.sh`); works only while the daemon runs.
 - **Smart home** and **Printer** (Home Assistant): toggle lights/switches, set a climate target (long press a climate row, then turn), print progress and pause / resume / stop (two taps). Set `ha` in `~/.knobpilot/config.json` and run `knobpilot ha set-token`; the daemon polls only while the page is open.
 - **Battery**, **game mode**, **audio output switcher**, sleep clock, 12 themes and 7 drawing styles.
 

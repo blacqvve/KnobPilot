@@ -163,7 +163,7 @@ knob sends the turns, the daemon injects the input (`host/knobpilot/ports/jog.py
 
 | direction | t | fields | effect |
 |---|---|---|---|
-| knob → host | `jog` | `mode`, `d` (+cw / −ccw notches), `x`? (speed multiplier 1/2/4/7/12, scroll modes only, default 1) | `scroll_v` wheel `-d*x` lines (clockwise = down) · `scroll_h` · `zoom` Cmd+`=` / Cmd+`-` (`|d|` times, max 8) · `frames` Right / Left arrow · `volume` ±2 % per notch through the daemon's volume path |
+| knob → host | `jog` | `mode`, `d` (+cw / −ccw notches), `x`? (speed multiplier 1/2/4/7/12, scroll modes only, default 1) | `scroll_v` wheel `-d*x` lines (clockwise = down) · `scroll_h` · `zoom` Cmd+`=` / Cmd+`-` (`|d|` times, max 8) · `frames` Right / Left arrow · `volume` ±2 % per notch through the daemon's volume path. Linux: uinput, Ctrl + keypad `+` / `-` for zoom |
 
 Injection needs the Accessibility permission for the app that runs the daemon (`/Applications/KnobPilot.app`). Without it the daemon
 drops `jog` input (volume still works), logs one error line and reports `"jog": {"accessibility": false}` in `knobpilot status`.

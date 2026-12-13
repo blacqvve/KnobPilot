@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One-shot KnobPilot setup for Omarchy (Arch + Hyprland). Safe to run again.
 #   1. packages: playerctl (MPRIS), wtype (key combos); wpctl/hyprctl ship with Omarchy
-#   2. udev rule: the knob's serial port is usable by the logged-in user, ModemManager keeps off it
+#   2. udev rules: the logged-in user may use the knob's serial port (ModemManager keeps off it) and
+#      /dev/uinput (the Jog page's scroll / zoom / arrow input)
 #   3. Python venv + daemon, systemd user service bound to the Hyprland session
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,13 +13,16 @@ need=()
 for p in python playerctl wtype; do pacman -Qq "$p" >/dev/null 2>&1 || need+=("$p"); done
 if ((${#need[@]})); then sudo pacman -S --needed --noconfirm "${need[@]}"; fi
 
-echo "==> udev rule for the knob (303a:1001)"
-rule='SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", SYMLINK+="knobpilot"'
+echo "==> udev rules for the knob (303a:1001) and uinput"
+rule='SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", SYMLINK+="knobpilot"
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"'
 dst=/etc/udev/rules.d/70-knobpilot.rules
 if [[ "$(cat "$dst" 2>/dev/null)" != "$rule" ]]; then
   echo "$rule" | sudo tee "$dst" >/dev/null
   sudo udevadm control --reload-rules
   sudo udevadm trigger --subsystem-match=tty --action=change
+  sudo modprobe uinput
+  sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput --action=change
 fi
 
 echo "==> python venv"

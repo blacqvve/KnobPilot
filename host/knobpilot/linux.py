@@ -5,12 +5,15 @@ hyprctl (focus). Parsers are pure functions so they can be tested off-Linux.
 """
 from __future__ import annotations
 
+import fcntl
 import glob
 import logging
 import os
 import re
 import shutil
+import struct
 import subprocess
+import time
 from typing import Optional
 
 log = logging.getLogger("linux")
@@ -357,3 +360,59 @@ def audio_outputs() -> list[dict]:
 def set_audio_output(name: str) -> None:
     """New default sink; WirePlumber moves the streams that follow the default along with it."""
     _run(["pactl", "set-default-sink", name])
+
+
+# ---------------------------------------------------------------- jog injector (uinput)
+# A virtual mouse + keyboard: real wheel events reach every app, terminals included (wtype cannot scroll).
+
+EV_SYN, EV_KEY, EV_REL = 0, 1, 2
+REL_X, REL_Y, REL_HWHEEL, REL_WHEEL = 0, 1, 6, 8
+BTN_LEFT, KEY_LEFTCTRL, KEY_LEFT, KEY_RIGHT = 0x110, 29, 105, 106
+# Keypad +/- for zoom: the main-row "=" and "-" keys type other characters on layouts such as Turkish Q.
+KEY_KPMINUS, KEY_KPPLUS = 74, 78
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT = 0x40045564, 0x40045565, 0x40045566
+UI_DEV_SETUP, UI_DEV_CREATE = 0x405C5503, 0x5501
+INPUT_EVENT = struct.Struct("llHHi")   # struct input_event: timeval, type, code, value
+
+
+class Injector:
+    """Same interface as ports/jog.py's macOS injector (which passes macOS key codes)."""
+
+    KEYS = {0x18: KEY_KPPLUS, 0x1B: KEY_KPMINUS, 0x7B: KEY_LEFT, 0x7C: KEY_RIGHT}
+
+    def __init__(self) -> None:
+        self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        try:
+            for ev in (EV_KEY, EV_REL):
+                fcntl.ioctl(self.fd, UI_SET_EVBIT, ev)
+            for key in (BTN_LEFT, KEY_LEFTCTRL, *self.KEYS.values()):
+                fcntl.ioctl(self.fd, UI_SET_KEYBIT, key)
+            for rel in (REL_X, REL_Y, REL_WHEEL, REL_HWHEEL):
+                fcntl.ioctl(self.fd, UI_SET_RELBIT, rel)
+            # struct uinput_setup: bustype (virtual), vendor, product, version, name, ff_effects_max
+            fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack("HHHH80sI", 6, 0x303A, 0x1001, 1, b"KnobPilot jog", 0))
+            fcntl.ioctl(self.fd, UI_DEV_CREATE)
+        except OSError:
+            os.close(self.fd)
+            raise
+        time.sleep(0.5)   # the compositor drops what arrives before it has opened the new device
+        # Without pointer motion first, the first wheel notch of a new device is lost.
+        self._emit((EV_REL, REL_X, 1))
+        self._emit((EV_REL, REL_X, -1))
+        time.sleep(0.1)
+
+    def _emit(self, *events: tuple[int, int, int]) -> None:
+        for type_, code, value in (*events, (EV_SYN, 0, 0)):
+            os.write(self.fd, INPUT_EVENT.pack(0, 0, type_, code, value))
+
+    def wheel(self, v: int, h: int) -> None:
+        # + is up on both systems; horizontally macOS counts + as left, Linux as right.
+        self._emit(*((EV_REL, code, value) for code, value in ((REL_WHEEL, v), (REL_HWHEEL, -h)) if value))
+
+    def key(self, vk: int, cmd: bool, count: int) -> None:
+        code = self.KEYS[vk]
+        mods = (KEY_LEFTCTRL,) if cmd else ()   # Cmd+= / Cmd+- is Ctrl on Linux
+        for _ in range(count):
+            for value, keys in ((1, (*mods, code)), (0, (code, *mods))):
+                for k in keys:
+                    self._emit((EV_KEY, k, value))
