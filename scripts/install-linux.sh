@@ -4,13 +4,16 @@
 #   2. udev rules: the logged-in user may use the knob's serial port (ModemManager keeps off it) and
 #      /dev/uinput (the Jog page's scroll / zoom / arrow input)
 #   3. Python venv + daemon, systemd user service bound to the Hyprland session
+#   4. MangoHud for in-game FPS, in every game started from Steam / Battle.net (setup-mangohud.sh)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 
 echo "==> packages"
 need=()
-for p in python playerctl wtype; do pacman -Qq "$p" >/dev/null 2>&1 || need+=("$p"); done
+pkgs=(python playerctl wtype mangohud)
+pacman -Qq steam >/dev/null 2>&1 && pkgs+=(lib32-mangohud)   # 32-bit games
+for p in "${pkgs[@]}"; do pacman -Qq "$p" >/dev/null 2>&1 || need+=("$p"); done
 if ((${#need[@]})); then sudo pacman -S --needed --noconfirm "${need[@]}"; fi
 
 echo "==> udev rules for the knob (303a:1001) and uinput"
@@ -32,6 +35,9 @@ host/.venv/bin/pip install -q -e host
 
 echo "==> systemd user service"
 host/.venv/bin/knobpilot install-service
+
+echo "==> in-game FPS (MangoHud)"
+scripts/setup-mangohud.sh
 
 echo
 echo "Done. Plug the knob in (if the screen stays dark, flip the USB-C plug)."
