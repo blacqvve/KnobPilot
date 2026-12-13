@@ -130,6 +130,8 @@ def test_slow_reader_does_not_drop_link(monkeypatch, tmp_path):
     key = secrets.token_bytes(32)
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    # Before listen(): shrinking the window of an open connection stalls loopback TCP for minutes on newer kernels.
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
     srv.bind(("127.0.0.1", 0))
     srv.listen(1)
     port = srv.getsockname()[1]
@@ -137,7 +139,6 @@ def test_slow_reader_does_not_drop_link(monkeypatch, tmp_path):
 
     def run():
         conn, _ = srv.accept()
-        conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         nonce = secrets.token_hex(16)
         conn.sendall((json.dumps({"t": "auth", "n": nonce, "id": "kp"}) + "\n").encode())
         buf = bytearray()
