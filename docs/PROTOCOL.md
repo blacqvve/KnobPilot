@@ -111,7 +111,8 @@ A wake is a reboot, but it skips the boot animation (power-on still plays it) an
 until then; a tap (after 2 s) skips to Home, which shows `--`, "Not connected" and a badge that reopens the ring.
 To be quick the knob keeps the last access point's channel and BSSID across sleep (no scan; a failure falls back
 to the scan), asks DHCP for its last address and beacons as soon as it has one; the daemon connects the moment
-a knob that was silent announces itself.
+a knob that was silent announces itself. Where a firewall eats beacons it keeps knocking on the last address about
+every 2 s.
 
 ## Wi-Fi link and battery (#18)
 

@@ -86,3 +86,5 @@ CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y
 
 # Faster wake (#29): ask the DHCP server for the last address straight away.
 CONFIG_LWIP_DHCP_RESTORE_LAST_IP=y
+# ...and use the answer at once: the ARP probe for an address conflict costs about 2 s of every wake.
+CONFIG_LWIP_DHCP_DOES_NOT_CHECK_OFFERED_IP=y

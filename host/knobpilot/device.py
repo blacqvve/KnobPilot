@@ -218,10 +218,12 @@ class Device:
 
     def _tcp_session(self, addr: tuple[str, int]) -> None:
         try:
-            sock = socket.create_connection(addr, timeout=3)
+            sock = socket.create_connection(addr, timeout=1.5)
         except OSError as e:
+            # Nobody there: most likely asleep. Keep knocking (about every 2 s) so a wake is picked up even
+            # when a firewall eats the beacon (#29); a beacon that does arrive cuts the pause short.
             log.debug("connect %s:%d failed: %s", addr[0], addr[1], e)
-            self._tcp_fail_until = time.monotonic() + 3
+            self.beacons.arrived.wait(0.5)
             return
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
