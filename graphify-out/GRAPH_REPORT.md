@@ -1,7 +1,7 @@
 # Graph Report - KnobPilot  (2026-12-13)
 
 ## Corpus Check
-- 224 files · ~281,561 words
+- 224 files · ~281,587 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 57 file(s) not represented in the graph (top: .woff2 24, .jsonl 14, (none) 7)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `59dce957`
+- Built from commit: `0c522a9c`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -388,16 +388,16 @@ Nodes (5): now_playing(), parse_players(), pick_player(), _rank(), test_player_p
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Daemon` connect `Daemon` to `._battery_loop`, `daemon.py`, `.send`, `battery_log.py`, `cli.py`, `Device`, `._run`?**
-  _High betweenness centrality (0.039) - this node is a cross-community bridge._
+  _High betweenness centrality (0.040) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `ui_on_host_msg()` (e.g. with `on_host_msg()` and `battery_mv()`) actually correct?**
   _`ui_on_host_msg()` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `PATH`, `knobpilot` to the rest of the system?**
   _2 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `issue-9/tools/gen.py` be split into smaller, more focused modules?**
   _Cohesion score 0.07587719298245614 - nodes in this community are weakly interconnected._
-- **Why does `esp_restart()` connect `_hypr_window` to `ui.c`, `sim_main.c`?**
-  _High betweenness centrality (0.032) - this node is a cross-community bridge._
+- **Why does `Host → knob` connect `ui_on_host_msg` to `theme.py`, `KnobPilot wire protocol`?**
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
 - **Should `on_theme` be split into smaller, more focused modules?**
   _Cohesion score 0.12688172043010754 - nodes in this community are weakly interconnected._
-- **Should `resources` be split into smaller, more focused modules?**
-  _Cohesion score 0.047619047619047616 - nodes in this community are weakly interconnected._
+- **Why does `esp_restart()` connect `_hypr_window` to `ui.c`, `sim_main.c`?**
+  _High betweenness centrality (0.024) - this node is a cross-community bridge._
