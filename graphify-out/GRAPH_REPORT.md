@@ -1,7 +1,7 @@
 # Graph Report - KnobPilot  (2026-12-13)
 
 ## Corpus Check
-- 233 files · ~293,619 words
+- 233 files · ~293,667 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 57 file(s) not represented in the graph (top: .woff2 24, .jsonl 14, (none) 7)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `13323a10`
+- Built from commit: `f16bf310`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -98,8 +98,8 @@
 - setup-mangohud.sh
 
 ## God Nodes (most connected - your core abstractions)
-1. `ui_on_host_msg()` - 43 edges
-2. `Daemon` - 43 edges
+1. `Daemon` - 43 edges
+2. `ui_on_host_msg()` - 43 edges
 3. `at()` - 41 edges
 4. `label()` - 36 edges
 5. `flex()` - 29 edges
@@ -110,16 +110,16 @@
 10. `anim_run()` - 21 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `Host → knob` --references--> `semantic()`  [INFERRED]
+  docs/PROTOCOL.md → host/knobpilot/theme.py
 - `Rules` --references--> `kit_bar()`  [INFERRED]
   docs/ADDING-A-PAGE.md → firmware/main/ui.c
 - `Hızlandırma (tasarımdan bağımsız, her yönde aynı)` --references--> `ui_init()`  [INFERRED]
   design/issue-29/OZET.md → firmware/main/ui.c
-- `Host → knob` --references--> `semantic()`  [INFERRED]
-  docs/PROTOCOL.md → host/knobpilot/theme.py
 - `Hızlandırma (tasarımdan bağımsız, her yönde aynı)` --references--> `server_task()`  [INFERRED]
   design/issue-29/OZET.md → firmware/main/wifi_link.c
-- `Rules` --references--> `row_f1()`  [INFERRED]
-  docs/ADDING-A-PAGE.md → firmware/main/ui.c
+- `Host → knob` --references--> `art_begin()`  [INFERRED]
+  docs/PROTOCOL.md → firmware/main/ui.c
 
 ## Import Cycles
 - None detected.
@@ -394,17 +394,17 @@ Nodes (5): now_playing(), parse_players(), pick_player(), _rank(), test_player_p
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Daemon` connect `Daemon` to `cli.py`, `.send`, `daemon.py`, `Device`?**
-  _High betweenness centrality (0.033) - this node is a cross-community bridge._
+- **Why does `esp_restart()` connect `_hypr_window` to `sim_main.c`, `ui.c`?**
+  _High betweenness centrality (0.030) - this node is a cross-community bridge._
 - **Are the 4 inferred relationships involving `ui_on_host_msg()` (e.g. with `on_host_msg()` and `lvgl_port_lock()`) actually correct?**
   _`ui_on_host_msg()` has 4 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `PATH`, `knobpilot` to the rest of the system?**
   _2 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `issue-9/tools/gen.py` be split into smaller, more focused modules?**
   _Cohesion score 0.07587719298245614 - nodes in this community are weakly interconnected._
-- **Why does `esp_restart()` connect `_hypr_window` to `sim_main.c`, `ui.c`?**
-  _High betweenness centrality (0.031) - this node is a cross-community bridge._
 - **Should `on_theme` be split into smaller, more focused modules?**
   _Cohesion score 0.12701612903225806 - nodes in this community are weakly interconnected._
 - **Should `resources` be split into smaller, more focused modules?**
   _Cohesion score 0.047619047619047616 - nodes in this community are weakly interconnected._
+- **Should `resources` be split into smaller, more focused modules?**
+  _Cohesion score 0.05 - nodes in this community are weakly interconnected._
