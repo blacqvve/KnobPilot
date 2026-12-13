@@ -52,9 +52,10 @@ int battery_mv(void)
 
 bool battery_on_cable(void) { return battery_mv() >= EXT_OFF_MV; }
 
-// Resting single-cell LiPo, slightly lowered for the ~150 mA the knob draws.
+// Single-cell LiPo under the knob's own load. The top is measured: after 4.6 h on the cable the cell reads
+// 4016-4062 mV here, never the 4.15-4.2 V of a resting full cell, which showed a full one as 85 % (#27).
 static const struct { int mv, pct; } CURVE[] = {
-    { 4150, 100 }, { 4050, 90 }, { 3970, 80 }, { 3900, 70 }, { 3840, 60 }, { 3790, 50 },
+    { 4040, 100 }, { 3970, 80 }, { 3900, 70 }, { 3840, 60 }, { 3790, 50 },
     { 3750, 40 }, { 3720, 30 }, { 3690, 20 }, { 3650, 10 }, { 3550, 5 }, { 3400, 0 },
 };
 
