@@ -73,6 +73,9 @@ int battery_pct_from_mv(int mv)
 // linear climb that takes CHG_FULL_MIN minutes for 0 -> 100 %. Real again as soon as the cable is pulled.
 #define CHG_FULL_MIN 120
 #define BAT_NVS_NS   "kp_bat"
+// Not "pct": firmware before #23 could save a false 100 there, and NVS survives a flash. With no saved value the
+// percent is unknown on the cable until the first reading on the battery.
+#define BAT_NVS_KEY  "pct2"
 static battery_state_t s_state = { .mv = 0, .avg_mv = 0, .pct = -1, .ext = true };
 static int s_settle;   // samples to skip after leaving the cable (the rail sags, then recovers)
 static int s_chg_acc;   // charge climb accumulator, 1/1000 %
@@ -89,7 +92,7 @@ static void pct_store_task(void *arg)
         if (xQueueReceive(s_store_q, &pct, portMAX_DELAY) != pdTRUE) continue;
         nvs_handle_t h;
         if (nvs_open(BAT_NVS_NS, NVS_READWRITE, &h) != ESP_OK) continue;
-        nvs_set_i8(h, "pct", (int8_t)pct);
+        nvs_set_i8(h, BAT_NVS_KEY, (int8_t)pct);
         nvs_commit(h);
         nvs_close(h);
     }
@@ -109,7 +112,7 @@ static int pct_load(void)
     nvs_handle_t h;
     int8_t v = -1;
     if (nvs_open(BAT_NVS_NS, NVS_READONLY, &h) != ESP_OK) return -1;
-    if (nvs_get_i8(h, "pct", &v) != ESP_OK) v = -1;
+    if (nvs_get_i8(h, BAT_NVS_KEY, &v) != ESP_OK) v = -1;
     nvs_close(h);
     return v;
 }

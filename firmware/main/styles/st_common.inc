@@ -455,7 +455,7 @@ static const char *st_idle_line(void)
         int lo = 0;
         for (int i = 1; i < s_bt_n; i++)
             if (s_bt_pct[i] < s_bt_pct[lo]) lo = i;
-        snprintf(b, sizeof(b), "%.12s %d%%%s", s_bt_short[lo], s_bt_pct[lo], s_bt_chg[lo] ? " +" : "");
+        snprintf(b, sizeof(b), "%.12s %s%s", s_bt_short[lo], bt_pct_str(lo), s_bt_chg[lo] ? " +" : "");
         return b;
     }
     if (PAGES[s_idle_page].idle_line) {   // pages.inc

@@ -354,6 +354,7 @@ static char s_bt_name[MAX_BT][32];    // full name (page rows)
 static char s_bt_short[MAX_BT][12];   // short name (idle faces)
 static char s_bt_kind[MAX_BT];        // k keyboard, m mouse, h headset, b other
 static bool s_bt_chg[MAX_BT];         // plugged in / charging: bolt next to the percent
+static bool s_bt_unk[MAX_BT];         // percent unknown: s_bt_pct holds 100 only so it never counts as low
 
 // inbox
 static lv_obj_t *s_inbox_list, *s_inbox_empty, *s_inbox_status;
@@ -1007,6 +1008,15 @@ static void bt_icon(lv_obj_t *parent, char kind, lv_color_t col)
     label(parent, &kp_font_14, col, sym);
 }
 
+// "73%", or "" while unknown (#23): never print the placeholder as a level.
+static const char *bt_pct_str(int i)
+{
+    static char b[8];
+    b[0] = 0;
+    if (!s_bt_unk[i]) snprintf(b, sizeof(b), "%d%%", s_bt_pct[i]);
+    return b;
+}
+
 static void bt_idle_fill(lv_obj_t *row, bool on_art)
 {
     lv_obj_clean(row);
@@ -1025,7 +1035,7 @@ static void bt_idle_fill(lv_obj_t *row, bool on_art)
         bt_icon(it, s_bt_kind[lo], on_art ? C_ONART_DIM : C_DIM);
         if (s_bt_chg[lo]) label(it, &kp_font_14, C_GREEN, LV_SYMBOL_CHARGE);
         label(it, &kp_font_14, s_bt_pct[lo] <= 30 ? bt_color(s_bt_pct[lo]) : (on_art ? C_ONART : C_TEXT), "");
-        lv_label_set_text_fmt(lv_obj_get_child(it, -1), "%d%%", s_bt_pct[lo]);
+        lv_label_set_text(lv_obj_get_child(it, -1), bt_pct_str(lo));
     }
 }
 
@@ -1069,6 +1079,7 @@ static void bt_draw(const cJSON *items)
         s_bt_chg[i] = chg;
         bool est = cJSON_IsTrue(cJSON_GetObjectItem(it, "e"));
         bool unk = cJSON_IsTrue(cJSON_GetObjectItem(it, "u"));   // percent unknown (charging, never on battery)
+        s_bt_unk[i] = unk;
         lv_color_t col = bt_color(p);
 
         lv_obj_t *row;
@@ -1111,14 +1122,14 @@ static void bt_draw(const cJSON *items)
         if (KIT) {
             lv_obj_set_flex_align(right, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_set_height(right, lv_font_get_line_height(f));
-            kit_bar(row, bar_w, p, chg ? C_GREEN : col);
+            kit_bar(row, bar_w, unk ? 0 : p, chg ? C_GREEN : col);
             continue;
         }
 
         lv_obj_t *bar = lv_bar_create(row);
         lv_obj_set_size(bar, lv_pct(100), 6);
         lv_bar_set_range(bar, 0, 100);
-        lv_bar_set_value(bar, p, LV_ANIM_OFF);
+        lv_bar_set_value(bar, unk ? 0 : p, LV_ANIM_OFF);
         lv_obj_set_style_bg_color(bar, C_TRACK, LV_PART_MAIN);
         lv_obj_set_style_bg_color(bar, chg ? C_GREEN : col, LV_PART_INDICATOR);
         lv_obj_set_style_radius(bar, 3, LV_PART_MAIN);
@@ -1137,7 +1148,7 @@ static int s_kb_pct = -1;         // knob battery %, -1 = unknown
 static void bt_render(void)
 {
     cJSON *all = cJSON_CreateArray();
-    if (s_kb_pct >= 0 || s_kb_ext) {   // on the cable with no known percent: "charging" and a full bar
+    if (s_kb_pct >= 0 || s_kb_ext) {   // on the cable with no known percent: "charging" and an empty bar
         cJSON *k = cJSON_CreateObject();
         cJSON_AddStringToObject(k, "n", "KnobPilot");
         cJSON_AddStringToObject(k, "s", "Knob");
@@ -1816,7 +1827,7 @@ static void idle_refresh(void)
         if (s_bt_n) {
             int lo = 0;
             for (int i = 1; i < s_bt_n; i++) if (s_bt_pct[i] < s_bt_pct[lo]) lo = i;
-            lv_label_set_text_fmt(s_idle_big, "%s %s%d%%", s_bt_short[lo], s_bt_chg[lo] ? LV_SYMBOL_CHARGE " " : "", s_bt_pct[lo]);
+            lv_label_set_text_fmt(s_idle_big, "%s %s%s", s_bt_short[lo], s_bt_chg[lo] ? LV_SYMBOL_CHARGE " " : "", bt_pct_str(lo));
             lv_obj_set_style_text_color(s_idle_big, bt_color(s_bt_pct[lo]), 0);
             lv_label_set_text_fmt(s_idle_sub, "%d device%s", s_bt_n, s_bt_n == 1 ? "" : "s");
         } else {

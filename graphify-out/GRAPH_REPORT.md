@@ -1,17 +1,17 @@
 # Graph Report - KnobPilot  (2026-12-13)
 
 ## Corpus Check
-- 223 files · ~280,313 words
+- 223 files · ~280,417 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 57 file(s) not represented in the graph (top: .woff2 24, .jsonl 14, (none) 7)
 
 ## Summary
-- 1819 nodes · 4310 edges · 86 communities (58 shown, 28 thin omitted)
-- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 229 edges (avg confidence: 0.85)
+- 1820 nodes · 4302 edges · 86 communities (59 shown, 27 thin omitted)
+- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 219 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `3422ca75`
+- Built from commit: `140bb32b`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -32,7 +32,6 @@
 - Issue #6 — Game Modu · görev listesi
 - KnobPilot
 - graphify-bootstrap.sh
-- anim_run
 - Device
 - graphify-autopush.sh
 - display.c
@@ -62,13 +61,13 @@
 - sim_main.c
 - Issue #7 — Temalar · görev listesi
 - Issue #7 — Temalar · tasarım özeti
-- toast_show_ms
+- anim_run
 - Issue #15 — Apple Watch arayüzü · görev listesi
 - sessions.py
 - main.c
 - Issue #9 — Farklı tasarımlar · görev listesi
 - KnobPilot wire protocol
-- ui_on_knob
+- lv_event_t
 - Issue #15 — Apple Watch arayüzü · özet
 - Issue #9 — Farklı tasarımlar · tasarım özeti
 - run.sh script
@@ -90,7 +89,7 @@
 - parse_sonora_queue
 
 ## God Nodes (most connected - your core abstractions)
-1. `ui_on_host_msg()` - 46 edges
+1. `ui_on_host_msg()` - 45 edges
 2. `Daemon` - 43 edges
 3. `at()` - 41 edges
 4. `label()` - 36 edges
@@ -102,21 +101,21 @@
 10. `ui_init()` - 21 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Rules` --references--> `kit_bar()`  [INFERRED]
-  docs/ADDING-A-PAGE.md → firmware/main/ui.c
+- `Host → knob` --references--> `art_begin()`  [INFERRED]
+  docs/PROTOCOL.md → firmware/main/ui.c
 - `Host → knob` --references--> `semantic()`  [INFERRED]
   docs/PROTOCOL.md → host/knobpilot/theme.py
-- `6.3 Idle (Sürüş Odak) Yüzü, Tema ve Açılış Animasyonu` --references--> `esp_restart()`  [INFERRED]
-  docs/LEGACYMULTIMEDIA-ENTEGRASYON.md → tools/sim/sim_main.c
 - `Rules` --references--> `row_f1()`  [INFERRED]
   docs/ADDING-A-PAGE.md → firmware/main/ui.c
 - `Rules` --references--> `kit_row()`  [INFERRED]
+  docs/ADDING-A-PAGE.md → firmware/main/ui.c
+- `Rules` --references--> `kit_bar()`  [INFERRED]
   docs/ADDING-A-PAGE.md → firmware/main/ui.c
 
 ## Import Cycles
 - None detected.
 
-## Communities (86 total, 28 thin omitted)
+## Communities (86 total, 27 thin omitted)
 
 ### Community 0 - "issue-9/tools/gen.py"
 Cohesion: 0.08
@@ -127,12 +126,12 @@ Cohesion: 0.11
 Nodes (11): haptic_effect(), haptic_init(), haptic_play(), haptic_task(), play_seq(), rd(), wr(), sample_cb() (+3 more)
 
 ### Community 2 - "on_theme"
-Cohesion: 0.13
-Nodes (29): auto_desc(), color_u32(), current_desc(), entry_name(), game_strip(), on_theme(), pal_light(), pal_normalize() (+21 more)
+Cohesion: 0.12
+Nodes (32): auto_desc(), builtin_find(), color_u32(), current_desc(), entry_name(), fade_mid_cb(), game_strip(), on_theme() (+24 more)
 
 ### Community 3 - "wifi_link_cmd"
-Cohesion: 0.21
-Nodes (19): pct_store_task(), palette_load(), style_apply(), style_load(), theme_store_save(), from_hex(), load_settings(), net_remove_locked() (+11 more)
+Cohesion: 0.23
+Nodes (17): pct_load(), pct_store_task(), palette_load(), style_load(), theme_store_save(), load_settings(), nets_persist(), nets_save_locked() (+9 more)
 
 ### Community 4 - "resources"
 Cohesion: 0.05
@@ -147,16 +146,16 @@ Cohesion: 0.09
 Nodes (18): fetch(), _music_art(), _spotify_art(), to_rgb565(), _url_art(), _applescript_now_playing(), audio_outputs(), battery_devices() (+10 more)
 
 ### Community 8 - "cli.py"
-Cohesion: 0.12
-Nodes (23): _bat_text(), cmd_ha(), cmd_hook(), cmd_install_hooks(), cmd_install_statusline(), cmd_send(), cmd_snap(), cmd_status() (+15 more)
+Cohesion: 0.13
+Nodes (22): _bat_text(), cmd_ha(), cmd_hook(), cmd_install_hooks(), cmd_install_statusline(), cmd_send(), cmd_snap(), cmd_status() (+14 more)
 
 ### Community 9 - "gen_r1.py"
 Cohesion: 0.15
-Nodes (29): arc_path(), bezel_bottom(), bezel_full(), btn(), bubble(), card(), cell(), dots() (+21 more)
+Nodes (28): arc_path(), bezel_bottom(), bezel_full(), btn(), bubble(), card(), cell(), dots() (+20 more)
 
 ### Community 10 - "theme.py"
 Cohesion: 0.08
-Nodes (29): builtin(), contrast(), lin(), rel(), current(), _derive(), from_alacritty(), from_colors_toml() (+21 more)
+Nodes (30): builtin(), contrast(), lin(), rel(), current(), _derive(), from_alacritty(), from_colors_toml() (+22 more)
 
 ### Community 11 - "issue-15/gen.py"
 Cohesion: 0.11
@@ -174,29 +173,25 @@ Nodes (6): Cihaz bağlamı (persona'ya ek), Görevler, İstek (issue), Issue #6 
 Cohesion: 0.40
 Nodes (4): Adding a screen (page framework, #13), graphify, KnobPilot, UI fit review (mandatory, all agents)
 
-### Community 16 - "anim_run"
-Cohesion: 0.10
-Nodes (23): display_get_brightness(), display_panel_sleep(), anim_run(), art_fade_in(), boot_done(), bright_ramp(), idle_dim_level(), idle_is_media() (+15 more)
-
 ### Community 17 - "Device"
 Cohesion: 0.06
-Nodes (23): Device, read(), read(), find_port(), BeaconListener, handshake(), host_answer(), knob_ok() (+15 more)
+Nodes (22): Device, read(), read(), find_port(), BeaconListener, handshake(), host_answer(), knob_ok() (+14 more)
 
 ### Community 19 - "display.c"
 Cohesion: 0.13
-Nodes (10): backlight_init(), display_backlight_on(), display_init(), display_set_backlight_cap(), display_set_brightness(), flush_wait_cb(), perf_cb(), rounder_cb() (+2 more)
+Nodes (8): backlight_init(), display_backlight_on(), display_init(), display_set_backlight_cap(), display_set_brightness(), flush_wait_cb(), perf_cb(), rounder_cb()
 
 ### Community 20 - "Omarchy test checklist"
 Cohesion: 0.17
 Nodes (11): 1. Install, 2. Theme, 3. Home page (playerctl / wpctl), 4. System page, 5. Inbox (D-Bus notifications), 6. Claude page, 7. Recovery, Home PC (Omarchy) setup state (2026-12-05) (+3 more)
 
 ### Community 22 - "linux.py"
-Cohesion: 0.19
+Cohesion: 0.21
 Nodes (15): get_volume(), media_key(), now_playing(), _osd(), parse_players(), pick_player(), play_queue_item(), _rank() (+7 more)
 
 ### Community 23 - "boot_anim.c"
-Cohesion: 0.16
-Nodes (26): boot_anim_start(), cl(), cyber_build(), cyber_frame(), d20_build(), d20_frame(), dash_build(), dash_frame() (+18 more)
+Cohesion: 0.14
+Nodes (27): boot_anim_start(), cl(), cyber_build(), cyber_frame(), d20_build(), d20_frame(), dash_build(), dash_frame() (+19 more)
 
 ### Community 24 - "resources"
 Cohesion: 0.15
@@ -204,31 +199,31 @@ Nodes (12): resources, cwd, desc, estimate, group, id, kind, name (+4 more)
 
 ### Community 25 - "gen_r2.py"
 Cohesion: 0.14
-Nodes (29): arc_path(), badge(), bezel_game_bottom(), bezel_game_full(), btn(), card(), cell(), dots() (+21 more)
+Nodes (28): arc_path(), badge(), bezel_game_bottom(), bezel_game_full(), btn(), card(), cell(), dots() (+20 more)
 
 ### Community 26 - "gen_style_fonts.py"
-Cohesion: 0.25
-Nodes (4): check(), main(), tidy(), ttf()
+Cohesion: 0.18
+Nodes (5): check(), context_window(), main(), tidy(), ttf()
 
 ### Community 28 - "ui.c"
-Cohesion: 0.06
-Nodes (47): aud_can_pull(), aud_close(), aud_open(), aud_open_now(), aud_pull_cb(), aud_swipe_cb(), aud_tap_cb(), aud_timer_cb() (+39 more)
+Cohesion: 0.05
+Nodes (58): display_panel_sleep(), arc_glide(), art_xfade_done(), aud_can_pull(), aud_close(), aud_open(), aud_open_now(), aud_pull_cb() (+50 more)
 
 ### Community 29 - "gen.py"
 Cohesion: 0.07
-Nodes (61): actions(), arc(), arc_path(), badge(), box(), btn(), card(), cell() (+53 more)
+Nodes (60): actions(), arc(), arc_path(), badge(), box(), btn(), card(), cell() (+52 more)
 
 ### Community 30 - "test_linux_parsers.py"
-Cohesion: 0.14
-Nodes (11): battery_devices(), parse_bluetoothctl_info(), parse_headsetcontrol(), parse_upower(), parse_notify(), test_bluetoothctl_battery(), test_headsetcontrol_battery(), test_headsetcontrol_charging_keeps_last_level() (+3 more)
+Cohesion: 0.17
+Nodes (9): battery_devices(), parse_bluetoothctl_info(), parse_headsetcontrol(), parse_upower(), test_bluetoothctl_battery(), test_headsetcontrol_battery(), test_headsetcontrol_charging_keeps_last_level(), test_upower_charging_states() (+1 more)
 
 ### Community 31 - "issue-7/tools/gen_r2.py"
 Cohesion: 0.08
-Nodes (55): arc(), arc_path(), badge(), box(), btn(), card(), cell(), cssvars() (+47 more)
+Nodes (54): arc(), arc_path(), badge(), box(), btn(), card(), cell(), cssvars() (+46 more)
 
 ### Community 32 - "_hypr_window"
 Cohesion: 0.06
-Nodes (33): 10. Açık Kararlar ve Pi / Araç Üstü Doğrulama Listesi, 1. Yönetici Özeti, 2. Sistem Mimarisi ve Veri Akışı, 3.1 KnobPilot Donanım Yetenekleri ve Kısıtları, 3.2 Kritik Araç İçi Donanım Riskleri ve Önlemleri, 3.3 Fiziksel Montaj Konumları, 3. Donanım Analizi, Fiziksel Kısıtlar ve Araç İçi Güvenlik, 4.1 Taşıma Katmanları Karşılaştırması (+25 more)
+Nodes (35): 10. Açık Kararlar ve Pi / Araç Üstü Doğrulama Listesi, 1. Yönetici Özeti, 2. Sistem Mimarisi ve Veri Akışı, 3.1 KnobPilot Donanım Yetenekleri ve Kısıtları, 3.2 Kritik Araç İçi Donanım Riskleri ve Önlemleri, 3.3 Fiziksel Montaj Konumları, 3. Donanım Analizi, Fiziksel Kısıtlar ve Araç İçi Güvenlik, 4.1 Taşıma Katmanları Karşılaştırması (+27 more)
 
 ### Community 33 - "dependencies"
 Cohesion: 0.33
@@ -240,27 +235,31 @@ Nodes (4): desc, name, project, root
 
 ### Community 37 - "proto.c"
 Cohesion: 0.13
-Nodes (13): dispatch_task(), log_vprintf(), proto_host_alive(), proto_link(), proto_push_line(), proto_send(), proto_sendf(), proto_usb_alive() (+5 more)
+Nodes (14): dispatch_task(), log_vprintf(), proto_host_alive(), proto_link(), proto_push_line(), proto_send(), proto_sendf(), proto_usb_alive() (+6 more)
+
+### Community 38 - "gen_runcat.py"
+Cohesion: 0.09
+Nodes (9): write(), write(), write(), write(), write(), cmd_uninstall_service(), _agy_file_reset(), frame_a8() (+1 more)
 
 ### Community 39 - "Daemon"
 Cohesion: 0.08
-Nodes (5): cmd_run(), Daemon, go(), device_kind(), short_device_name()
+Nodes (7): cmd_run(), Daemon, go(), device_kind(), short_device_name(), ago(), read_status()
 
 ### Community 40 - "wifi_link.c"
-Cohesion: 0.09
-Nodes (30): proto_set_tcp(), apply_ps(), auth_name(), authenticate(), beacon(), client_task(), conn_task(), connect_best() (+22 more)
+Cohesion: 0.08
+Nodes (32): proto_set_tcp(), apply_ps(), auth_name(), authenticate(), beacon(), client_task(), conn_task(), connect_best() (+24 more)
 
 ### Community 43 - "issue-7/tools/gen_r1.py"
 Cohesion: 0.09
-Nodes (51): arc(), arc_path(), badge(), box(), btn(), card(), cell(), cssvars() (+43 more)
+Nodes (50): arc(), arc_path(), badge(), box(), btn(), card(), cell(), cssvars() (+42 more)
 
 ### Community 44 - "lv_obj_t"
-Cohesion: 0.09
-Nodes (49): bt_color(), bt_icon(), bt_idle_fill(), build_audio(), build_bright_chip(), build_bt(), build_chrome(), build_claude() (+41 more)
+Cohesion: 0.10
+Nodes (54): Rules, aud_render(), bt_color(), bt_draw(), bt_icon(), bt_idle_fill(), build_audio(), build_bright_chip() (+46 more)
 
 ### Community 46 - "sim_main.c"
 Cohesion: 0.06
-Nodes (8): esp_reset_reason(), flush_cb(), haptic_play(), proto_send(), run(), snap(), touch_read_cb(), esp_random()
+Nodes (8): style_restarted(), esp_reset_reason(), flush_cb(), haptic_play(), proto_send(), run(), snap(), touch_read_cb()
 
 ### Community 47 - "Issue #7 — Temalar · görev listesi"
 Cohesion: 0.20
@@ -270,21 +269,21 @@ Nodes (9): Bugün ne var (tasarımın üstüne kurulduğu şey), Cihaz bağlamı
 Cohesion: 0.25
 Nodes (7): Issue #7 — Temalar · tasarım özeti, Puanlar (akış puanı · görev ortalaması, 1–5), Tur 3'te v1'de değişenler (Tur 2 bulgularından), Uygulama notları, Uygulamada yapılacak cila (Tur 3 bulgularından), Yönler, Öneri: v1 Kartela
 
-### Community 49 - "toast_show_ms"
-Cohesion: 0.20
-Nodes (16): Host → knob, art_begin(), art_end(), art_xfade_done(), home_art_colors(), idle_art_xfade_done(), snap_send(), toast_show() (+8 more)
+### Community 49 - "anim_run"
+Cohesion: 0.11
+Nodes (26): Host → knob, anim_run(), art_end(), art_fade_in(), boot_done(), build_chrome(), build_idle(), build_toast() (+18 more)
 
 ### Community 50 - "Issue #15 — Apple Watch arayüzü · görev listesi"
 Cohesion: 0.22
 Nodes (8): Bugün ne var, Cihaz bağlamı (persona'ya ek), Görevler, İstek (issue), Issue #15 — Apple Watch arayüzü · görev listesi, Ortak sahte durum, Tur 2 (kullanıcı geri bildirimi: Apple Watch'un uygulama menüsüne sadık olsun, 7 çizim stilinin hepsiyle uyumlu olsun), Ölçülmüş tık sayısı (Home'dan; menüyü açan hareket dahil)
 
 ### Community 51 - "sessions.py"
-Cohesion: 0.09
-Nodes (19): focus_pid(), hypr_clients(), ago(), claude_meta(), context_percent(), context_window(), focus(), _host_app() (+11 more)
+Cohesion: 0.10
+Nodes (17): focus_pid(), hypr_clients(), claude_meta(), context_percent(), focus(), _host_app(), _hypr_window(), _is_agy() (+9 more)
 
 ### Community 52 - "main.c"
 Cohesion: 0.08
-Nodes (17): flush_guard_cb(), deep_sleep(), on_host_msg(), on_knob(), power_task(), proto_link_name(), pwr_set(), sampler() (+9 more)
+Nodes (15): flush_guard_cb(), deep_sleep(), on_host_msg(), on_knob(), power_task(), proto_link_name(), pwr_set(), sampler() (+7 more)
 
 ### Community 53 - "Issue #9 — Farklı tasarımlar · görev listesi"
 Cohesion: 0.20
@@ -294,9 +293,9 @@ Nodes (9): Bugün ne var, Cihaz bağlamı (persona'ya ek), Görevler, İstek (is
 Cohesion: 0.06
 Nodes (27): Adding a page, Steps, The page kit (`kp_*`), The table entry (`page_def_t`), Battery: where it goes (#20, #22), Behaviour on the battery, Measuring, Not done (+19 more)
 
-### Community 56 - "ui_on_knob"
-Cohesion: 0.18
-Nodes (15): ask_remove(), choice_pos(), claude_add_event(), feed_add(), knob_volume(), list_focus_move(), ov_answer(), ov_btn_cb() (+7 more)
+### Community 56 - "lv_event_t"
+Cohesion: 0.13
+Nodes (24): aud_tap_cb(), btn_event_cb(), game_badge_cb(), game_drop(), game_handle_cb(), game_media_cb(), game_queue_cb(), game_swipe_cb() (+16 more)
 
 ### Community 57 - "Issue #15 — Apple Watch arayüzü · özet"
 Cohesion: 0.29
@@ -311,40 +310,44 @@ Cohesion: 0.17
 Nodes (6): menu.sh script, newpage.sh script, pages2.sh script, pages.sh script, run.sh script, thumbs.sh script
 
 ### Community 60 - "on_game"
-Cohesion: 0.20
-Nodes (18): color_dist(), game_badge_render(), game_card_set(), game_chrome(), game_div_color(), game_end(), game_open(), game_orbit() (+10 more)
+Cohesion: 0.29
+Nodes (14): bright_ramp(), game_badge_render(), game_card_set(), game_chrome(), game_end(), game_open(), game_orbit(), game_preview() (+6 more)
 
 ### Community 61 - "idle_refresh"
-Cohesion: 0.09
-Nodes (17): duration(), _newest_live(), _read_header_and_tail(), sample(), short_name(), Tracker, _agy_file_reset(), agy_usage() (+9 more)
+Cohesion: 0.10
+Nodes (16): duration(), _newest_live(), _read_header_and_tail(), sample(), short_name(), Tracker, agy_usage(), _rate() (+8 more)
+
+### Community 63 - "notifications.py"
+Cohesion: 0.24
+Nodes (4): match_app(), parse_notify(), parse_record(), test_notify_parse()
 
 ### Community 66 - "daemon.py"
-Cohesion: 0.09
-Nodes (6): build_launcher_app(), cmd_install_service(), _install_systemd(), load(), ensure_home(), read_status()
+Cohesion: 0.11
+Nodes (5): build_launcher_app(), cmd_install_service(), _install_systemd(), load(), ensure_home()
 
 ### Community 67 - "parse_pactl_sinks"
 Cohesion: 0.33
 Nodes (4): audio_outputs(), parse_pactl_sinks(), sink_label(), test_pactl_sinks()
 
 ### Community 69 - "time"
-Cohesion: 0.17
-Nodes (14): write_external(), cmd_power(), _time_now(), _append(), format_live(), format_report(), load(), mark() (+6 more)
+Cohesion: 0.18
+Nodes (13): cmd_power(), _time_now(), _append(), format_live(), format_report(), load(), mark(), report() (+5 more)
 
 ### Community 70 - "battery_log.py"
-Cohesion: 0.13
-Nodes (13): BatteryLog, _dur(), format_report(), last_known_pct(), load(), report(), _steps(), cmd_battery() (+5 more)
+Cohesion: 0.12
+Nodes (14): BatteryLog, _dur(), format_report(), last_known_pct(), load(), report(), _steps(), write_external() (+6 more)
 
 ### Community 76 - "app_main"
 Cohesion: 0.09
-Nodes (16): battery_init(), battery_mv(), battery_on_cable(), battery_pct_from_mv(), battery_poll(), battery_state(), pct_load(), pct_store() (+8 more)
+Nodes (15): battery_init(), battery_mv(), battery_on_cable(), battery_pct_from_mv(), battery_poll(), battery_state(), pct_store(), knob_init() (+7 more)
 
 ### Community 79 - "Issue #6 — Game Modu · tasarım özeti"
 Cohesion: 0.25
 Nodes (7): Issue #6 — Game Modu · tasarım özeti, Kullanıcı geri bildirimi (Tur 2 sonrası), Puanlar (akış puanı · görev ortalaması, 1–5), Uygulama notları, Uygulamada yapılacak cila (Tur 2 bulgularından), Yönler, Öneri: v1 Üst kat
 
 ### Community 80 - "ui_on_host_msg"
-Cohesion: 0.14
-Nodes (40): Rules, arc_glide(), art_chunk(), ask_find(), aud_render(), aud_set(), bt_draw(), bt_render() (+32 more)
+Cohesion: 0.18
+Nodes (29): art_begin(), art_chunk(), ask_find(), ask_remove(), aud_set(), bt_render(), bt_set(), cat_set_cpu() (+21 more)
 
 ### Community 83 - "parse_sonora_queue"
 Cohesion: 0.40
@@ -352,23 +355,23 @@ Nodes (3): parse_sonora_queue(), queue(), test_sonora_queue_parse()
 
 ## Knowledge Gaps
 - **2 isolated node(s):** `PATH`, `knobpilot`
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 585 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **28 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 588 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **27 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `esp_restart()` connect `main.c` to `_hypr_window`, `sim_main.c`?**
-  _High betweenness centrality (0.032) - this node is a cross-community bridge._
-- **Are the 7 inferred relationships involving `ui_on_host_msg()` (e.g. with `on_host_msg()` and `battery_mv()`) actually correct?**
-  _`ui_on_host_msg()` has 7 INFERRED edges - model-reasoned connections that need verification._
+- **Why does `esp_restart()` connect `_hypr_window` to `sim_main.c`?**
+  _High betweenness centrality (0.033) - this node is a cross-community bridge._
+- **Are the 6 inferred relationships involving `ui_on_host_msg()` (e.g. with `on_host_msg()` and `battery_mv()`) actually correct?**
+  _`ui_on_host_msg()` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `PATH`, `knobpilot` to the rest of the system?**
   _2 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `issue-9/tools/gen.py` be split into smaller, more focused modules?**
   _Cohesion score 0.07587719298245614 - nodes in this community are weakly interconnected._
-- **Why does `6.3 Idle (Sürüş Odak) Yüzü, Tema ve Açılış Animasyonu` connect `_hypr_window` to `main.c`?**
+- **Why does `Daemon` connect `Daemon` to `cli.py`, `Device`, `daemon.py`?**
   _High betweenness centrality (0.032) - this node is a cross-community bridge._
 - **Should `main.c` be split into smaller, more focused modules?**
-  _Cohesion score 0.11083743842364532 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.11375661375661375 - nodes in this community are weakly interconnected._
 - **Should `on_theme` be split into smaller, more focused modules?**
-  _Cohesion score 0.1310344827586207 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.11553030303030302 - nodes in this community are weakly interconnected._

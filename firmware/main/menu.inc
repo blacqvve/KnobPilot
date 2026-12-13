@@ -288,7 +288,7 @@ static void mi_live(int i, char *b, size_t n, char *tail, size_t tn)
     case MI_BT: {
         int lo = bt_lowest();
         if (lo < 0) snprintf(b, n, "No devices");
-        else { snprintf(b, n, "%s", s_bt_short[lo]); snprintf(tail, tn, " %d%%", s_bt_pct[lo]); }
+        else { snprintf(b, n, "%s", s_bt_short[lo]); snprintf(tail, tn, " %s", s_bt_unk[lo] ? "charging" : bt_pct_str(lo)); }
         break;
     }
     case MI_QUEUE: s_queue_n ? snprintf(b, n, "%d up next", s_queue_n) : snprintf(b, n, "Nothing queued"); break;
