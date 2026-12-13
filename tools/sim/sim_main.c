@@ -5,7 +5,7 @@
 //   knobsim <script>     script lines:  {json}         host message (ui_on_host_msg)
 //                                       knob <d>       knob turn
 //                                       link <0|1>     host alive or silent (game face "no link")
-//                                       kbat <pct> <ext> knob battery (ext 1 = on the cable)
+//                                       kbat <pct> <ext> [min] knob battery (ext 1 = on the cable, min = time on it)
 //                                       linkev <0|1>   link toast (0 lost, 1 Wi-Fi)
 //                                       batempty       battery-empty card
 //                                       wait <ms>      advance the clock
@@ -41,6 +41,8 @@ void display_set_brightness(int p) { s_bright = p < 0 ? 0 : p > 100 ? 100 : p; }
 int display_get_brightness(void) { return s_bright; }
 void display_backlight_on(void) {}
 void display_set_backlight_cap(int p) { (void)p; }
+void display_panel_sleep(bool sleep) { (void)sleep; }
+void wifi_link_kick(void) {}
 void touch_lowpower(bool on) { (void)on; }
 void haptic_play(haptic_t k) { (void)k; }
 void haptic_effect(uint8_t e) { (void)e; }
@@ -193,10 +195,10 @@ int main(int argc, char **argv)
         } else if (strncmp(line, "knob ", 5) == 0) {
             ui_on_knob(atoi(line + 5));
             run(60);
-        } else if (strncmp(line, "kbat ", 5) == 0) {   // knob battery: kbat <pct> <ext 0|1>
-            int p = -1, e = 1;
-            sscanf(line + 5, "%d %d", &p, &e);
-            ui_knob_battery(p, e != 0);
+        } else if (strncmp(line, "kbat ", 5) == 0) {   // knob battery: kbat <pct> <ext 0|1> [min on cable]
+            int p = -1, e = 1, min = 0;
+            sscanf(line + 5, "%d %d %d", &p, &e, &min);
+            ui_knob_battery(p, e != 0, min);
         } else if (strncmp(line, "linkev ", 7) == 0) {   // link toast: linkev 0 lost / 1 wifi
             ui_link_event(atoi(line + 7) ? UI_LINK_WIFI : UI_LINK_LOST);
         } else if (strcmp(line, "batempty") == 0) {

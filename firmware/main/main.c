@@ -53,14 +53,14 @@ static void deep_sleep(void)
 static void power_task(void *arg)
 {
     bool last_ext = true, last_alive = false;
-    int last_pct = -2, empty = 0, tick = 0;
+    int last_pct = -2, last_min = 0, empty = 0, tick = 0;
     proto_link_t last_link = LINK_NONE;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(5000));
         tick++;
         battery_state_t b;
         battery_poll(&b);
-        if (b.ext != last_ext || b.pct != last_pct) {
+        if (b.ext != last_ext || b.pct != last_pct || b.ext_s / 60 != last_min) {
             if (b.ext != last_ext) {
                 ESP_LOGI(TAG, "%s (%d mV)", b.ext ? "external power" : "on battery", b.mv);
                 wifi_link_power(!b.ext);
@@ -70,7 +70,7 @@ static void power_task(void *arg)
                 esp_pm_configure(&pm);
                 display_set_backlight_cap(b.ext ? 0 : 60);
             }
-            ui_knob_battery(b.pct, b.ext);
+            ui_knob_battery(b.pct, b.ext, b.ext_s / 60);
         }
         bool alive = proto_host_alive();
         proto_link_t link = proto_link();
@@ -86,6 +86,7 @@ static void power_task(void *arg)
         else if (last_alive && !alive && !proto_usb_alive()) ui_link_event(UI_LINK_LOST);
         last_ext = b.ext;
         last_pct = b.pct;
+        last_min = b.ext_s / 60;
         last_alive = alive;
         last_link = link;
 

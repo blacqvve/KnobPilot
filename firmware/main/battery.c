@@ -8,6 +8,9 @@
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
 #include "nvs.h"
+#include "esp_attr.h"
+#include "esp_system.h"
+#include "esp_timer.h"
 
 static adc_oneshot_unit_handle_t s_adc;
 static adc_cali_handle_t s_cali;
@@ -120,6 +123,11 @@ static int pct_load(void)
 static int s_stored = -1;   // last percent written to NVS
 static bool s_loaded;
 
+// When the cable went in (#24), for the charging time. The copy in RTC memory carries it over a software
+// restart (a style switch), which restarts the clock but not the charging.
+static int64_t s_ext_from_us;
+static RTC_NOINIT_ATTR int s_ext_rtc_s;
+
 void battery_poll(battery_state_t *out)
 {
     int mv = battery_mv();
@@ -134,6 +142,7 @@ void battery_poll(battery_state_t *out)
         s_loaded = true;
         s_stored = pct_load();
         if (s_state.ext) s_state.pct = s_stored;
+        if (esp_reset_reason() == ESP_RST_SW) s_ext_from_us = -(int64_t)s_ext_rtc_s * 1000000;
     }
     if (s_state.ext) {
         s_state.avg_mv = 0;
@@ -160,6 +169,9 @@ void battery_poll(battery_state_t *out)
         }
         if (s_state.pct >= 0 && (s_stored < 0 || s_stored - s_state.pct >= 5)) pct_store(s_stored = s_state.pct);   // survives a flat-battery reboot
     }
+    if (s_state.ext && !was_ext) s_ext_from_us = esp_timer_get_time();
+    s_state.ext_s = s_state.ext ? (esp_timer_get_time() - s_ext_from_us) / 1000000 : 0;
+    s_ext_rtc_s = s_state.ext_s;
     if (out) *out = s_state;
 }
 

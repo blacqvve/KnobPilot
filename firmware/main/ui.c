@@ -1117,7 +1117,7 @@ static void bt_draw(const cJSON *items)
         lv_obj_align(right, LV_ALIGN_RIGHT_MID, 0, 0);
         if (chg) label(right, &kp_font_14, C_GREEN, LV_SYMBOL_CHARGE);   // charging: bolt + green bar
         lv_obj_t *pc = label(right, f, col, "");
-        if (unk) lv_label_set_text(pc, "charging");
+        if (unk) lv_label_set_text(pc, json_str(it, "ut", "charging"));
         else lv_label_set_text_fmt(pc, est ? "~%d%%" : "%d%%", p);
         if (KIT) {
             lv_obj_set_flex_align(right, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1145,12 +1145,22 @@ static void bt_draw(const cJSON *items)
 // On the cable the cell cannot be measured: the row keeps the last known percent with the charging bolt.
 static cJSON *s_bt_host;          // last host list
 static int s_kb_pct = -1;         // knob battery %, -1 = unknown
+static int s_kb_ext_min;          // minutes on the cable (#24)
 static void bt_render(void)
 {
     cJSON *all = cJSON_CreateArray();
     if (s_kb_pct >= 0 || s_kb_ext) {   // on the cable with no known percent: "charging" and an empty bar
         cJSON *k = cJSON_CreateObject();
-        cJSON_AddStringToObject(k, "n", "KnobPilot");
+        // On the cable: how long it has been charging (#24), next to the name. With no percent it takes the
+        // place of "charging" on the right: both do not fit in one row.
+        char name[32] = "KnobPilot", t[16] = "";
+        if (s_kb_ext && s_kb_ext_min < 60) snprintf(t, sizeof(t), "%dm", s_kb_ext_min);
+        else if (s_kb_ext && s_kb_ext_min < 100 * 60) snprintf(t, sizeof(t), "%dh %02dm", s_kb_ext_min / 60, s_kb_ext_min % 60);
+        else if (s_kb_ext && s_kb_ext_min < 100 * 1440) snprintf(t, sizeof(t), "%dd %dh", s_kb_ext_min / 1440, s_kb_ext_min / 60 % 24);
+        else if (s_kb_ext) snprintf(t, sizeof(t), "%dd", s_kb_ext_min / 1440);   // at most 7 chars: the row cuts longer
+        if (s_kb_ext && s_kb_pct >= 0) snprintf(name, sizeof(name), "Knob · %s", t);
+        else if (s_kb_ext) cJSON_AddStringToObject(k, "ut", t);
+        cJSON_AddStringToObject(k, "n", name);
         cJSON_AddStringToObject(k, "s", "Knob");
         cJSON_AddNumberToObject(k, "p", s_kb_pct >= 0 ? s_kb_pct : 100);
         if (s_kb_pct < 0) cJSON_AddBoolToObject(k, "u", 1);
@@ -4605,12 +4615,13 @@ void ui_on_host_msg(const cJSON *m)
 }
 
 // ---------- power (#18) ----------
-void ui_knob_battery(int pct, bool ext)
+void ui_knob_battery(int pct, bool ext, int ext_min)
 {
     static bool warned_low, warned_crit;
     lvgl_port_lock(0);
     s_kb_pct = pct;
     s_kb_ext = ext;
+    s_kb_ext_min = ext_min;
     if (s_ui_ready) {
         bt_render();
         if (ext) {

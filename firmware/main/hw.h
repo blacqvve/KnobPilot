@@ -44,6 +44,7 @@ typedef struct {
     int avg_mv;   // smoothed cell voltage (0 on external power)
     int pct;      // estimated charge, -1 = not measured yet (only measurable on the battery)
     bool ext;     // external power (USB host or charger)
+    int ext_s;    // seconds since the cable went in, 0 on the battery
 } battery_state_t;
 void battery_poll(battery_state_t *out);   // take a reading (power task, every few seconds)
 battery_state_t battery_state(void);       // last reading
