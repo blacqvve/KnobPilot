@@ -129,7 +129,7 @@ class Device:
             if warning and warning != last_warning:
                 log.warning(warning)
             last_warning = warning
-            time.sleep(1.5)
+            self.beacons.arrived.wait(1.5)
 
     # ---------- USB ----------
     def _serial_session(self, port: str) -> None:
@@ -186,6 +186,9 @@ class Device:
 
     # ---------- Wi-Fi ----------
     def _wifi_target(self) -> Optional[tuple[str, int]]:
+        if self.beacons.arrived.is_set():   # it just woke up: the earlier failures were its sleep (#29)
+            self.beacons.arrived.clear()
+            self._tcp_fail_until = 0.0
         if not self.wifi or time.monotonic() < self._tcp_fail_until:
             return None
         addr = self.beacons.latest()

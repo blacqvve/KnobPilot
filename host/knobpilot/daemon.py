@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import socket
 import time
 import uuid
 from typing import Optional
@@ -105,7 +106,7 @@ class Daemon:
 
     def _on_connect(self) -> None:
         # Opening the port resets the chip; the knob sends "hello" once its UI is up, then we sync.
-        self.device.send({"t": "hello"})
+        self.device.send({"t": "hello", "name": socket.gethostname().split(".")[0]})
 
     def _push_theme(self, force: bool = False) -> None:
         name, pal, src = theme.current(self.cfg.get("theme", "auto"))
@@ -170,6 +171,7 @@ class Daemon:
             if "ext" in m:
                 self.knob_bat = {"mv": m.get("bat_mv"), "pct": m.get("pct"), "ext": m.get("ext")}
             # Knob (re)booted or answered our hello: its UI is ready, push everything again.
+            self._dark = False   # a fresh boot has its screen on; it says "dark" again when it goes off
             if self.device.transport == "usb":
                 # The pair message sent at connect often arrives while the knob is still booting (opening the
                 # serial port can reset it) and is lost: say it again now that the knob is ready.

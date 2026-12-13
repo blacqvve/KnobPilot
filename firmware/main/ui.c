@@ -299,10 +299,21 @@ static lv_obj_t *s_tv;
 static lv_obj_t *s_link_dot;
 static int s_page;
 static volatile bool s_ui_ready;   // host messages are ignored until the UI objects exist
+// wake ring (#29, connect.inc): what the code above it needs to know
+static bool s_cn_skipped;          // ring closed without a connection: badge on Home
+static bool cn_active(void);
 
 // home
 static lv_obj_t *s_vol_arc, *s_vol_lbl, *s_vol_unit, *s_time_lbl, *s_title_lbl, *s_artist_lbl, *s_play_btn_lbl;
 static int s_vol = 50;
+static bool s_vol_known = true;   // false between a wake and the computer's first volume (#29)
+static const char *vol_str(void)
+{
+    static char b[8];
+    if (s_vol_known) snprintf(b, sizeof(b), "%d", s_vol);
+    else snprintf(b, sizeof(b), "--");
+    return b;
+}
 static bool s_muted;
 static int64_t s_vol_local_until;   // ignore host volume echoes briefly after local knob moves
 
@@ -621,7 +632,7 @@ static void home_render_volume(void)
         lv_label_set_text(s_vol_lbl, LV_SYMBOL_MUTE);
         lv_label_set_text(s_vol_unit, "muted");
     } else {
-        lv_label_set_text_fmt(s_vol_lbl, "%d", s_vol);
+        lv_label_set_text(s_vol_lbl, vol_str());
         lv_label_set_text(s_vol_unit, "volume");
     }
     game_render_volume();
@@ -2207,6 +2218,7 @@ void ui_power_info(ui_power_info_t *o)   // plain reads for the power sampler (#
 static void idle_timer_cb(lv_timer_t *t)
 {
     static uint32_t last_orbit;
+    if (cn_active()) return;   // the wake ring dims itself and gives up after a minute (#29)
     refr_pace();
     if (s_idle_on) {
         if (!s_backlight_off || s_kb_ext) idle_refresh();   // dark on the battery: nothing is drawn, nothing to update (#20)
@@ -3715,7 +3727,7 @@ static void link_timer_cb(lv_timer_t *t)
     menu_refresh();                                    // live lines and badges
     lv_obj_set_style_bg_color(s_link_dot, alive ? C_GREEN : C_RED, 0);
     if (s_offline) {   // not in the first seconds after boot: the host simply has not spoken yet
-        if (alive || ++ticks < 6) lv_obj_add_flag(s_offline, LV_OBJ_FLAG_HIDDEN);
+        if (alive || ++ticks < 6 || s_cn_skipped) lv_obj_add_flag(s_offline, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_remove_flag(s_offline, LV_OBJ_FLAG_HIDDEN);
         if (alive) ticks = 6;
     }
@@ -4028,6 +4040,8 @@ static void theme_hint_cb(lv_timer_t *t)
 // Boot animation is gone: the home page fades in under it.
 static void boot_done(void) { lv_obj_set_style_opa(s_tv, 0, 0); anim_run(s_tv, anim_opa_cb, 0, 255, 300, lv_anim_path_ease_out, NULL); }
 
+#include "connect.inc"
+
 static void backlight_on_cb(lv_timer_t *t) { display_backlight_on(); }
 
 void ui_init(lv_display_t *disp)
@@ -4065,6 +4079,7 @@ void ui_init(lv_display_t *disp)
     build_toast();
     build_overlay();
     build_preview();
+    build_connect(pages[PG_HOME]);
     s_fade = lv_obj_create(lv_layer_sys());   // black dip for theme changes, above everything
     lv_obj_remove_style_all(s_fade);
     lv_obj_set_size(s_fade, LCD_H_RES, LCD_V_RES);
@@ -4083,6 +4098,9 @@ void ui_init(lv_display_t *disp)
     if (style_restarted()) {   // just switched style: no boot animation, a short "applied" strip instead
         boot_done();
         style_applied_strip();
+    } else if (esp_reset_reason() == ESP_RST_DEEPSLEEP) {   // a wake: straight to the link (#29)
+        s_cn_woke = true;
+        cn_open(true);
     } else {
         boot_anim_start(-1, boot_done);
     }
@@ -4115,6 +4133,10 @@ void ui_on_knob(int steps)
     }
     lv_display_trigger_activity(NULL);
     game_relight();
+    if (steps && cn_knob()) {
+        lvgl_port_unlock();
+        return;
+    }
     if (!steps) {   // debug "wake only": must not touch the volume or brightness
         lvgl_port_unlock();
         return;
@@ -4176,7 +4198,11 @@ void ui_on_knob(int steps)
 // ---------- input: host messages ----------
 static void on_state(const cJSON *m)
 {
-    if (json_has(m, "vol") && esp_timer_get_time() > s_vol_local_until) s_vol = json_int(m, "vol", s_vol);
+    if (json_has(m, "vol") && esp_timer_get_time() > s_vol_local_until) {
+        s_vol = json_int(m, "vol", s_vol);
+        s_vol_known = true;
+        cn_data();
+    }
     if (json_has(m, "muted")) s_muted = cJSON_IsTrue(cJSON_GetObjectItem(m, "muted"));
     home_render_volume();
     if (json_has(m, "time")) snprintf(s_time_str, sizeof(s_time_str), "%s", json_str(m, "time", "--:--"));
@@ -4255,6 +4281,7 @@ static void on_ask(const cJSON *m)
     a->timeout_s = json_int(m, "timeout", 60);
     if (a->timeout_s < 5) a->timeout_s = 5;
     a->deadline_us = esp_timer_get_time() + (int64_t)a->timeout_s * 1000000;
+    cn_close(false);   // an approval cannot wait behind the wake ring
     idle_wake();
     haptic_play(HAPTIC_ALERT);
     display_set_brightness(display_get_brightness() < 40 ? 60 : display_get_brightness());
@@ -4489,6 +4516,9 @@ void ui_on_host_msg(const cJSON *m)
 {
     const char *t = json_str(m, "t", "");
     if (strcmp(t, "hello") == 0) {
+        lvgl_port_lock(0);
+        if (json_has(m, "name")) snprintf(s_cn_host, sizeof(s_cn_host), "%s", json_str(m, "name", ""));
+        lvgl_port_unlock();
         battery_state_t b = battery_state();
         proto_sendf("hello", "\"fw\":\"%s\",\"bat_mv\":%d,\"pct\":%d,\"ext\":%d,\"page\":\"%s\"",
                     KNOBPILOT_FW_VERSION, b.mv ? b.mv : battery_mv(), b.pct, b.ext, PAGES[s_page].name);
@@ -4508,6 +4538,7 @@ void ui_on_host_msg(const cJSON *m)
     if (strcmp(t, "goto") == 0) {                                                // debug: switch page
         const char *name = json_str(m, "page", "");
         lvgl_port_lock(0);
+        cn_close(false);
         if (s_pv_open) pv_close();
         if (strcmp(name, "audio") != 0) aud_close();
         menu_close(false);
@@ -4543,6 +4574,12 @@ void ui_on_host_msg(const cJSON *m)
     if (strcmp(t, "boot") == 0) {                                                // debug: replay boot animation n
         lvgl_port_lock(0);
         boot_anim_start(json_int(m, "n", -1), NULL);
+        lvgl_port_unlock();
+        return;
+    }
+    if (strcmp(t, "connect") == 0) {                                             // debug: show the wake ring (#29)
+        lvgl_port_lock(0);
+        cn_open(true);
         lvgl_port_unlock();
         return;
     }
@@ -4653,7 +4690,8 @@ void ui_knob_battery(int pct, bool ext, int ext_min)
 void ui_link_event(ui_link_event_t ev)
 {
     lvgl_port_lock(0);
-    if (s_ui_ready && !s_idle_on) {
+    // After a wake the ring has already said it (#29).
+    if (s_ui_ready && !s_idle_on && !s_cn_woke) {
         if (ev == UI_LINK_WIFI) toast_show_ms("Wi-Fi", "Connected to the computer", C_GREEN, 2500);
         else toast_show("Computer lost", "Reconnecting...", C_AMBER);
     }

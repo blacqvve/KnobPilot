@@ -8,6 +8,7 @@
 //                                       kbat <pct> <ext> [min] knob battery (ext 1 = on the cable, min = time on it)
 //                                       linkev <0|1>   link toast (0 lost, 1 Wi-Fi)
 //                                       batempty       battery-empty card
+//                                       wifi <state> [ssid], usb <0|1>  wake ring (#29, {"t":"connect"})
 //                                       wait <ms>      advance the clock
 //                                       snapnow <f>    snap without the 800 ms settle
 //                                       snap <file>    write <file>.ppm (screen + top layer)
@@ -43,6 +44,12 @@ void display_backlight_on(void) {}
 void display_set_backlight_cap(int p) { (void)p; }
 void display_panel_sleep(bool sleep) { (void)sleep; }
 void wifi_link_kick(void) {}
+// Wake ring (#29): "wifi <state> [ssid]" and "usb <0|1>" script lines.
+static char s_wifi_state[16] = "off", s_wifi_ssid[40];
+const char *wifi_link_state(void) { return s_wifi_state; }
+const char *wifi_link_ssid(void) { return s_wifi_ssid; }
+static bool s_usb;
+bool proto_usb_plugged(void) { return s_usb; }
 void touch_lowpower(bool on) { (void)on; }
 void haptic_play(haptic_t k) { (void)k; }
 void haptic_effect(uint8_t e) { (void)e; }
@@ -203,6 +210,11 @@ int main(int argc, char **argv)
             ui_link_event(atoi(line + 7) ? UI_LINK_WIFI : UI_LINK_LOST);
         } else if (strcmp(line, "batempty") == 0) {
             ui_battery_empty();
+        } else if (strncmp(line, "wifi ", 5) == 0) {   // wifi <off|connecting|up> [ssid]
+            s_wifi_ssid[0] = 0;
+            sscanf(line + 5, "%15s %39[^\n]", s_wifi_state, s_wifi_ssid);
+        } else if (strncmp(line, "usb ", 4) == 0) {
+            s_usb = atoi(line + 4) != 0;
         } else if (strncmp(line, "link ", 5) == 0) {   // host alive (1) or silent (0)
             s_alive = atoi(line + 5) != 0;
         } else if (strncmp(line, "hold ", 5) == 0) {   // finger held still: hold x y ms (long press)

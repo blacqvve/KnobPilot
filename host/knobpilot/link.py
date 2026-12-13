@@ -25,6 +25,7 @@ log = logging.getLogger("link")
 
 TCP_PORT = 7720
 BEACON_PORT = 7721
+ARRIVAL_GAP_S = 8.0
 
 
 def load_key() -> bytes:
@@ -66,6 +67,8 @@ class BeaconListener:
         self._seen = 0.0
         self.knob_id: Optional[str] = None
         self.error: Optional[str] = None
+        # Set when a knob that had been silent announces itself (it just woke or booted): connect at once.
+        self.arrived = threading.Event()
 
     def start(self) -> None:
         threading.Thread(target=self._run, name="beacon", daemon=True).start()
@@ -102,10 +105,18 @@ class BeaconListener:
             if not isinstance(m, dict) or m.get("t") != "beacon":
                 continue
             port = int(m.get("port", TCP_PORT))
-            with self._lock:
-                if self._addr != (ip, port):
-                    log.info("knob %s announces itself at %s:%d", m.get("id"), ip, port)
-                self._addr, self._seen, self.knob_id = (ip, port), time.monotonic(), m.get("id")
+            self.heard((ip, port), m.get("id"))
+
+    def heard(self, addr: tuple[str, int], knob_id: Optional[str]) -> None:
+        now = time.monotonic()
+        with self._lock:
+            new = self._addr != addr
+            if new:
+                log.info("knob %s announces itself at %s:%d", knob_id, *addr)
+            # A knob nobody talks to announces itself every 2..6 s: a longer silence means it was away.
+            if new or now - self._seen > ARRIVAL_GAP_S:
+                self.arrived.set()
+            self._addr, self._seen, self.knob_id = addr, now, knob_id
 
 
 def read_line(sock: socket.socket, buf: bytearray, timeout: float) -> Optional[bytes]:

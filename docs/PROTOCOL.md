@@ -7,7 +7,8 @@ Lines that do not start with `{` (ROM boot text) are ignored by the host. Firmwa
 
 | t | fields | effect |
 |---|---|---|
-| `hello` | | knob replies `hello` (and `theme_mode`) |
+| `hello` | `name`? | knob replies `hello` (and `theme_mode`); `name` is the computer's host name, shown while it syncs after a wake |
+| `connect` | | debug: show the wake-from-sleep connection ring (below) |
 | `ping` | | knob replies `pong` with `bat_mv` |
 | `pair` | `key` 64 hex chars | **USB only.** This computer's Wi-Fi link key (`~/.knobpilot/link.key`). The daemon sends it on every cable connect; the knob keeps the last one in NVS and replies `pair` `ok`, `id` |
 | `wifi` | `ssid`, `pass` · or `forget` (ssid) · or `off` 1 · or `scan` 1 · or nothing | **USB only** (refused over TCP, so listing is USB-only too; the daemon caches the last `nets` list for the Wi-Fi case). The knob keeps up to 5 networks (slot 0 = newest). `ssid`+`pass`: add, or update the password of a saved ssid; either way it moves to the front and the knob reconnects. `forget`: remove that one network. `off` 1: **forget all networks and turn Wi-Fi off** (unchanged meaning). Nothing: just report. Reply `wifi`: `state` off/connecting/up/linked, `nets` `[{ssid, cur?:true}]` (`cur` = the network joined or being joined; never passwords), `ssid` (current, else first saved; kept for older hosts), `ip`, `rssi`, `id`, `paired`. `scan` 1: reply `wifi_scan` instead (below) |
@@ -104,11 +105,20 @@ button shows one dot per waiting kind, and a side swipe shows the new page's nam
 the game curtain (the band hides the button; a long press still works), the idle face, an approval or the theme
 preview. Debug: `{"t":"goto","page":"menu"}` opens it; `tools/sim/menu.sh <style> <name> [worst]` renders it.
 
+## Wake from deep sleep (#29)
+A wake is a reboot, but it skips the boot animation (power-on still plays it) and shows the connection ring
+(`firmware/main/connect.inc`): Wi-Fi, computer, data (the first `state` with `vol`). A turn changes nothing
+until then; a tap (after 2 s) skips to Home, which shows `--`, "Not connected" and a badge that reopens the ring.
+To be quick the knob keeps the last access point's channel and BSSID across sleep (no scan; a failure falls back
+to the scan), asks DHCP for its last address and beacons as soon as it has one; the daemon connects the moment
+a knob that was silent announces itself.
+
 ## Wi-Fi link and battery (#18)
 
 **Links.** The knob joins the network stored with `wifi` (`knobpilot wifi set`, over the cable) and listens on
 TCP **7720**. While no host is linked and nothing talks on the cable it broadcasts
-`{"t":"beacon","id":"kp-xxxxxx","port":7720}` on UDP **7721** every 2 s; the daemon connects to the sender. Without a
+`{"t":"beacon","id":"kp-xxxxxx","port":7720}` on UDP **7721** every 2 s (6 s on the battery; at once and every
+0.5 s for the first seconds after joining); the daemon connects to the sender. Without a
 beacon (a firewall such as ufw drops it) it tries `knob_host` from `config.json`, else the address the knob last
 reported in `bat` while on the cable (`~/.knobpilot/knob_ip`). A fresh flash without a stored network never turns
 Wi-Fi on; a boot after a crash skips it once. **Several networks:** the knob scans and joins the strongest saved network

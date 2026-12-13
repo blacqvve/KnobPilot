@@ -42,6 +42,8 @@ static bool recent(int64_t t) { return t && (esp_timer_get_time() - t) < HOST_TI
 bool proto_host_alive(void) { return recent(s_last_rx_us); }
 bool proto_usb_alive(void) { return recent(s_last_usb_us); }
 
+bool proto_usb_plugged(void) { return usb_serial_jtag_is_connected(); }
+
 proto_link_t proto_link(void)
 {
     if (proto_usb_alive()) return LINK_USB;
