@@ -64,9 +64,9 @@ static void power_task(void *arg)
             if (b.ext != last_ext) {
                 ESP_LOGI(TAG, "%s (%d mV)", b.ext ? "external power" : "on battery", b.mv);
                 wifi_link_power(!b.ext);
-                // Battery saver (#20): 160 MHz and a 60 % backlight cap; the cable gets full speed.
-                // min 80: only reached while the UI drops its CPU lock (dark screen on the battery, #22).
-                esp_pm_config_t pm = { .max_freq_mhz = b.ext ? 240 : 160, .min_freq_mhz = 80 };
+                // Battery saver (#20): 80 MHz between frames and a 60 % backlight cap; frames are rendered
+                // at 240 (display.c holds the lock), and the cable stays at 240.
+                esp_pm_config_t pm = { .max_freq_mhz = 240, .min_freq_mhz = b.ext ? 240 : 80 };
                 esp_pm_configure(&pm);
                 display_set_backlight_cap(b.ext ? 0 : 60);
             }

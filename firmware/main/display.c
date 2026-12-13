@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_heap_caps.h"
+#include "esp_pm.h"
 #ifndef KP_PERF
 #define KP_PERF 0
 #endif
@@ -93,6 +94,37 @@ void display_panel_sleep(bool sleep)
 // up so the next one can go out.
 static lv_display_t *s_disp;
 static volatile int64_t s_wait_since;   // 0 = not waiting for a flush
+static volatile bool s_resend;          // a frame was dropped: push every row next time
+static esp_lcd_panel_handle_t s_panel;
+static esp_pm_lock_handle_t s_cpu_lock;   // full CPU speed while a frame is rendered and queued
+
+// Direct mode: LVGL redraws only what changed into a whole frame. After the last area the changed rows
+// go out in one push (full width, so they are contiguous in the buffer): a small change keeps the panel
+// write short, which also keeps tearing down.
+static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *frame)
+{
+    static int y1 = LCD_V_RES, y2 = -1;
+    y1 = LV_MIN(y1, area->y1);
+    y2 = LV_MAX(y2, area->y2);
+    if (!lv_display_flush_is_last(disp)) {
+        lv_display_flush_ready(disp);
+        return;
+    }
+    if (s_resend) {
+        s_resend = false;
+        y1 = 0;
+        y2 = LCD_V_RES - 1;
+    }
+    esp_lcd_panel_draw_bitmap(s_panel, 0, y1, LCD_H_RES, y2 + 1, frame + y1 * LCD_H_RES * sizeof(uint16_t));
+    y1 = LCD_V_RES;
+    y2 = -1;
+}
+
+static void cpu_boost_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_REFR_START) esp_pm_lock_acquire(s_cpu_lock);
+    else esp_pm_lock_release(s_cpu_lock);
+}
 
 static void flush_wait_cb(lv_event_t *e)
 {
@@ -105,6 +137,7 @@ static void flush_guard_cb(void *arg)
     int64_t since = s_wait_since;
     if (since && esp_timer_get_time() - since > 500 * 1000) {
         s_wait_since = 0;
+        s_resend = true;
         ESP_LOGW(TAG, "flush lost, frame dropped (internal DMA free %u, largest %u)",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
@@ -198,20 +231,28 @@ esp_err_t display_init(lv_display_t **out_disp)
     const lvgl_port_display_cfg_t disp_cfg = {
         .io_handle = io,
         .panel_handle = panel,
-        // Whole frame is rendered first, then pushed at once: no band-by-band tearing while swiping.
+        // Whole frame is rendered first, then pushed at once (flush_cb): no band-by-band tearing while swiping.
         .buffer_size = LCD_H_RES * LCD_V_RES,
         .double_buffer = true,
         .hres = LCD_H_RES,
         .vres = LCD_V_RES,
         .monochrome = false,
-        .color_format = LV_COLOR_FORMAT_RGB565,
+        .color_format = LV_COLOR_FORMAT_RGB565_SWAPPED,   // the panel's byte order: no swap pass
         .rotation = { .swap_xy = false, .mirror_x = DISPLAY_ROTATE_180, .mirror_y = DISPLAY_ROTATE_180 },
-        .flags = { .buff_spiram = true, .swap_bytes = true, .full_refresh = true },
+        .flags = { .buff_spiram = true, .direct_mode = true },
     };
     lv_display_t *disp = lvgl_port_add_disp(&disp_cfg);
     if (!disp) return ESP_FAIL;
     lv_display_add_event_cb(disp, rounder_cb, LV_EVENT_INVALIDATE_AREA, NULL);
     s_disp = disp;
+    s_panel = panel;
+    lvgl_port_lock(0);
+    lv_display_set_flush_cb(disp, flush_cb);
+    lvgl_port_unlock();
+    if (esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "render", &s_cpu_lock) == ESP_OK) {
+        lv_display_add_event_cb(disp, cpu_boost_cb, LV_EVENT_REFR_START, NULL);
+        lv_display_add_event_cb(disp, cpu_boost_cb, LV_EVENT_REFR_READY, NULL);
+    }
     lv_display_add_event_cb(disp, flush_wait_cb, LV_EVENT_FLUSH_WAIT_START, NULL);
     lv_display_add_event_cb(disp, flush_wait_cb, LV_EVENT_FLUSH_WAIT_FINISH, NULL);
 #if KP_PERF

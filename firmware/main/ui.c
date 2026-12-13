@@ -24,7 +24,6 @@
 #include "esp_system.h"
 #include "nvs.h"
 #include "esp_log.h"
-#include "esp_pm.h"
 #include "mbedtls/base64.h"
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
@@ -383,7 +382,6 @@ static uint32_t s_off_ms = 10 * 60 * 1000;   // idle -> backlight off (0 = never
 #define BAT_IDLE_MS (15 * 1000)               // idle face after 15 s at most on the battery (#20)
 #define BAT_OFF_MS (60 * 1000)                // ... capped to this while on the battery (#18)
 #define BAT_SLEEP_MS (10 * 60 * 1000)         // untouched this long on the battery: deep sleep (#22)
-static esp_pm_lock_handle_t s_cpu_lock;       // full CPU speed; released while dark on the battery
 static bool s_kb_ext = true;                  // knob on external power (cable or charger)
 static uint32_t s_idle_since;                 // lv_tick when the idle face (or last wake-up of it) began
 static bool s_backlight_off;
@@ -2188,9 +2186,7 @@ static void refr_pace(void)
         lv_display_enable_invalidation(NULL, !pause);
         if (pause) {
             lv_timer_pause(rt);
-            esp_pm_lock_release(s_cpu_lock);   // 80 MHz while there is nothing to draw (#22)
         } else {
-            esp_pm_lock_acquire(s_cpu_lock);
             display_panel_sleep(false);
             lv_timer_resume(rt);
             lv_obj_invalidate(lv_screen_active());
@@ -2245,7 +2241,6 @@ static void idle_timer_cb(lv_timer_t *t)
 
 static void build_idle(void)
 {
-    if (esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "ui", &s_cpu_lock) == ESP_OK) esp_pm_lock_acquire(s_cpu_lock);
     // Created first on the top layer so the toast and the approval overlay stay above it.
     s_idle = lv_obj_create(lv_layer_top());
     lv_obj_set_size(s_idle, 360, 360);

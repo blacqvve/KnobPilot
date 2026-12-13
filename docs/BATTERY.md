@@ -22,6 +22,9 @@ Idle face after 15 s, dark after 1 min, deep sleep after 10 min without knob or 
 waiting or a game runs). Asleep, nothing from the computer arrives; turning the knob wakes it (it boots to Home and
 reconnects). The cable has no wake pin, so the knob looks for it once a minute. It never sleeps with a USB host.
 
+Since #30 the CPU is at 240 MHz only while a frame is rendered and pushed (`display.c` holds the lock) and at
+80 MHz between frames, on the screen lit or dark; before that a lit screen ran at a fixed 160 MHz.
+
 ## Second MCU
 `coprocessor/` is its whole firmware. Flash with the USB-C plug turned the other way round (a CH340 port appears):
 `idf.py -C coprocessor -p /dev/ttyUSB0 flash`. The factory image was saved before the first flash

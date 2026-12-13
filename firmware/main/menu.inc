@@ -804,10 +804,23 @@ static void menu_pan_cb(void *var, int32_t v)   // v: 0..1024 of the way to the 
     lv_obj_invalidate(s_menu);
 }
 
+// The menu is on the top layer, and LVGL still renders the page under it in every frame: while the menu is
+// fully opaque the page is hidden.
+static lv_obj_t *s_mn_hid;
+static void menu_cover(bool on)
+{
+    if (on == (s_mn_hid != NULL)) return;
+    // A screen cannot carry the HIDDEN flag (LVGL needs its parent): zero layered opacity skips it instead.
+    if (on) lv_obj_set_style_opa_layered(s_mn_hid = lv_screen_active(), LV_OPA_TRANSP, 0);
+    else { lv_obj_remove_local_style_prop(s_mn_hid, LV_STYLE_OPA_LAYERED, 0); s_mn_hid = NULL; }
+}
+static void menu_shown_cb(lv_anim_t *a) { menu_cover(true); }
+
 static void menu_touch(void)   // any input: the menu stays, full brightness
 {
     lv_anim_delete(s_menu, anim_opa_cb);
     lv_obj_set_style_opa(s_menu, LV_OPA_COVER, 0);
+    menu_cover(true);
     lv_timer_set_period(s_menu_timer, MN_IDLE_MS);
     lv_timer_reset(s_menu_timer);
     lv_timer_resume(s_menu_timer);
@@ -823,6 +836,7 @@ static void menu_hide(bool opened)
     if (!menu_open_now()) return;
     lv_timer_pause(s_menu_timer);
     lv_anim_delete(s_menu, NULL);
+    menu_cover(false);
     lv_obj_remove_flag(s_menu, LV_OBJ_FLAG_CLICKABLE);   // the fade-out takes no taps
     anim_run(s_menu, anim_opa_cb, lv_obj_get_style_opa(s_menu, 0), LV_OPA_TRANSP, 140, lv_anim_path_ease_in, menu_gone_cb);
     s_menu_closed_us = esp_timer_get_time();
@@ -836,6 +850,7 @@ static void menu_close(bool anim)
     if (anim) { menu_hide(false); return; }
     lv_timer_pause(s_menu_timer);
     lv_anim_delete(s_menu, NULL);
+    menu_cover(false);
     lv_obj_add_flag(s_menu, LV_OBJ_FLAG_HIDDEN);
     menu_btn_render();
 }
@@ -843,6 +858,7 @@ static void menu_close(bool anim)
 static void menu_timer_cb(lv_timer_t *t)
 {
     if (lv_obj_get_style_opa(s_menu, 0) == LV_OPA_COVER) {   // untouched: dim for a second first
+        menu_cover(false);
         anim_run(s_menu, anim_opa_cb, LV_OPA_COVER, LV_OPA_40, MN_DIM_MS, lv_anim_path_ease_in, NULL);
         lv_timer_set_period(t, MN_DIM_MS);
         return;
@@ -869,7 +885,7 @@ static void menu_open(void)
     if (s_toast) lv_obj_move_foreground(s_toast);
     if (s_ov) lv_obj_move_foreground(s_ov);
     lv_obj_invalidate(s_menu);
-    anim_run(s_menu, anim_opa_cb, LV_OPA_TRANSP, LV_OPA_COVER, 160, lv_anim_path_ease_out, NULL);
+    anim_run(s_menu, anim_opa_cb, LV_OPA_TRANSP, LV_OPA_COVER, 160, lv_anim_path_ease_out, menu_shown_cb);
     lv_timer_set_period(s_menu_timer, MN_IDLE_MS);
     lv_timer_reset(s_menu_timer);
     lv_timer_resume(s_menu_timer);
