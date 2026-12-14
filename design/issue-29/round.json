@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "issue": 29,
+  "title": "Uykudan kalkma",
+  "template": "quick",
+  "status": "approved",
+  "round": 1,
+  "max_rounds": 1,
+  "reviewers": [
+    "claude"
+  ],
+  "created_at": "2026-12-13T15:51:46Z",
+  "updated_at": "2026-12-13T15:55:33Z",
+  "stages": [
+    {
+      "key": "brief",
+      "label": "Görev & Rubrik",
+      "state": "done",
+      "detail": "T1-T6 · Hangar genel rubrik",
+      "at": "2026-12-13T15:53:17Z"
+    },
+    {
+      "key": "generate",
+      "label": "Varyant Üretimi",
+      "state": "done",
+      "detail": "3 varyant · 6 PNG",
+      "at": "2026-12-13T15:53:40Z"
+    },
+    {
+      "key": "review",
+      "label": "Kör İnceleme Tur 1",
+      "state": "done",
+      "detail": "Tur 1 · claude · 0 engel",
+      "at": "2026-12-13T15:54:15Z"
+    },
+    {
+      "key": "revise",
+      "label": "Düzeltme & Tur 2",
+      "state": "skipped",
+      "detail": ""
+    },
+    {
+      "key": "decide",
+      "label": "Karar (Seçim)",
+      "state": "done",
+      "detail": "Onaylandı: Halka",
+      "at": "2026-12-13T15:55:33Z"
+    }
+  ],
+  "recommended": "v1",
+  "recommendation": "En yüksek puan (3,5, engel yok); aşamalar en açık, 7 stilden bağımsız",
+  "variants": [
+    {
+      "id": "v1",
+      "name": "Halka",
+      "summary": "Kenardaki 3 dilimli halka Wi-Fi, bilgisayar ve veri aşamalarını doldurur; ortada simge ve tek satır durum.",
+      "screens": [
+        {
+          "name": "akis",
+          "png": "design/issue-29/png/v1-akis.png",
+          "sha": "6c7beb4f3f6ba6af4f81de0aae65253b91698a5ea93a4a6db89558b09b70d09e"
+        },
+        {
+          "name": "sorun",
+          "png": "design/issue-29/png/v1-sorun.png",
+          "sha": "205943a60757b7cd14d713b5aac810e2a7dc5f7d62cf796d3dd0c289aeefa96c"
+        }
+      ],
+      "added_round": 1,
+      "reviews": [
+        {
+          "round": 1,
+          "reviewer": "claude",
+          "file": "design/issue-29/reviews/r1/v1-claude.json",
+          "state": "done",
+          "at": "2026-12-13T15:54:13Z",
+          "screens_sha": "a93f2b1d40cea8656a5f446886a16c8e8205d4ae7293770f269efd9022e349ec"
+        }
+      ],
+      "updated_at": "2026-12-13T15:53:17Z"
+    },
+    {
+      "id": "v2",
+      "name": "Köprü",
+      "summary": "Düğme ile bilgisayar arasında kurulan yol; kopukluk hangi taraftaysa orada görünür.",
+      "screens": [
+        {
+          "name": "akis",
+          "png": "design/issue-29/png/v2-akis.png",
+          "sha": "0614ae2554690bd869bbb4431ce564112e4f5f754fce0b67f33f55b3daa0d1c6"
+        },
+        {
+          "name": "sorun",
+          "png": "design/issue-29/png/v2-sorun.png",
+          "sha": "4afa12ee8ff3692ee440ca0902d5ff64f095a5983935428e4418aa9b9f53da61"
+        }
+      ],
+      "added_round": 1,
+      "reviews": [
+        {
+          "round": 1,
+          "reviewer": "claude",
+          "file": "design/issue-29/reviews/r1/v2-claude.json",
+          "state": "done",
+          "at": "2026-12-13T15:54:15Z",
+          "screens_sha": "96d4e1e21daf5bd6dfdd9f48e6e80182ae065217c592a3b20e931daa17f2bb3e"
+        }
+      ],
+      "updated_at": "2026-12-13T15:53:17Z"
+    },
+    {
+      "id": "v3",
+      "name": "Uyanan Home",
+      "summary": "Ayrı ekran yok: Home hemen gelir, bağlandıkça canlanır; durum alttaki rozette.",
+      "screens": [
+        {
+          "name": "akis",
+          "png": "design/issue-29/png/v3-akis.png",
+          "sha": "1aba0d250c4ffef69b9c5a108f24ad57b6412556d1241785930e80b014797a7d"
+        },
+        {
+          "name": "sorun",
+          "png": "design/issue-29/png/v3-sorun.png",
+          "sha": "386c19c5ae44bb842a0b84077bd145fa5751359ca2659b4940c7fb63e1f13626"
+        }
+      ],
+      "added_round": 1,
+      "reviews": [
+        {
+          "round": 1,
+          "reviewer": "claude",
+          "file": "design/issue-29/reviews/r1/v3-claude.json",
+          "state": "done",
+          "at": "2026-12-13T15:54:14Z",
+          "screens_sha": "dd6962da174d085bb18deabe98bd322a657f463011b1f7579cbdca46c33d7855"
+        }
+      ],
+      "updated_at": "2026-12-13T15:53:17Z"
+    }
+  ],
+  "decision": {
+    "variant": "v1",
+    "at": "2026-12-13T15:55:33Z",
+    "comment_url": "https://github.com/hasanemretonguc/KnobPilot/issues/29#issuecomment-7675436073"
+  },
+  "tasks": "design/issue-29/gorevler.md",
+  "summary_file": "design/issue-29/OZET.md",
+  "agent": "claude",
+  "machine": "ucanpc"
+}

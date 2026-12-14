@@ -1,8 +1,9 @@
 """In-game performance (FPS, frame time, GPU load) from MangoHud's live CSV log.
 
-MangoHud (`mangohud %command%` in Steam, `autostart_log=1` + `output_folder=` in MangoHud.conf)
-appends one row per `log_interval` to ~/.cache/mangohud-logs/<game>_<date>.csv while a game runs. The
-newest file that was written to in the last few seconds is the running game; no file = no game.
+MangoHud (set up by `scripts/setup-mangohud.sh`: MANGOHUD=1 on the game launchers, `autostart_log=1` +
+`output_folder=` in MangoHud.conf) appends one row per `log_interval` to
+~/.cache/mangohud-logs/<game>_<date>.csv while a game runs. The newest file that was written to in the
+last few seconds is the running game; no file = no game.
 """
 from __future__ import annotations
 

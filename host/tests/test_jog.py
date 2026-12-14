@@ -1,7 +1,10 @@
 """Jog Dial (ports/jog.py): message -> input mapping and the Accessibility guard."""
 import logging
 
+import pytest
+
 from knobpilot.ports import jog
+from knobpilot.system import IS_MAC
 
 
 def test_scroll_clockwise_goes_down_and_uses_the_multiplier():
@@ -65,3 +68,18 @@ def test_untrusted_drops_input_and_logs_once(caplog):
     assert len(caplog.records) == 1 and "Accessibility" in caplog.text
     jog.handle({"mode": "volume", "d": 1}, dm, inj, lambda: False)   # volume needs no permission
     assert dm.vol == [2]
+
+
+@pytest.mark.skipif(IS_MAC, reason="uinput backend")
+def test_linux_injector_emits_wheel_and_ctrl_keypad(monkeypatch):
+    from knobpilot import linux
+
+    out = []
+    monkeypatch.setattr(linux.os, "write", lambda fd, b: out.append(linux.INPUT_EVENT.unpack(b)[2:]))
+    inj = linux.Injector.__new__(linux.Injector)   # no real device
+    inj.fd = -1
+    inj.wheel(-2, 3)
+    assert out == [(2, linux.REL_WHEEL, -2), (2, linux.REL_HWHEEL, -3), (0, 0, 0)]
+    out.clear()
+    inj.key(jog.VK_EQUAL, True, 1)
+    assert [e for e in out if e[0]] == [(1, 29, 1), (1, 78, 1), (1, 78, 0), (1, 29, 0)]

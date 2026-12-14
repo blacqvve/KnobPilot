@@ -1,15 +1,18 @@
-"""Jog Dial: injects the input for the knob's `jog` messages (macOS, Quartz CGEvent).
+"""Jog Dial: injects the input for the knob's `jog` messages (macOS: Quartz CGEvent, Linux: uinput in linux.py).
 
 Knob -> host: {"t":"jog","mode":"scroll_v","d":3,"x":4}. `d` = notches (+ clockwise), `x` = speed multiplier
 the knob computed for scroll modes (1/2/4/7/12, default 1). Modes: scroll_v, scroll_h, zoom (Cmd+= / Cmd+-),
-frames (Right / Left arrow), volume (the daemon's volume path). Needs Accessibility for the app that runs the
-daemon (/Applications/KnobPilot.app); without it events are dropped with one clear log line.
+frames (Right / Left arrow), volume (the daemon's volume path). macOS needs Accessibility for the app that runs
+the daemon (/Applications/KnobPilot.app), Linux write access to /dev/uinput (scripts/install-linux.sh); without
+it events are dropped with one clear log line.
 """
 from __future__ import annotations
 
 import ctypes
 import logging
 from typing import Optional
+
+from ..system import IS_MAC, plat
 
 log = logging.getLogger("jog")
 
@@ -105,14 +108,17 @@ def handle(m: dict, daemon, injector=None, is_trusted=None) -> None:
             log.error("jog ignored: Accessibility permission missing. System Settings > Privacy & Security > "
                       "Accessibility: add /Applications/KnobPilot.app (restart the daemon after granting)")
         return
-    _warned = False
     if injector is None:
         try:
-            _inj = _inj or Injector()
-        except ImportError:
-            log.error("jog needs pyobjc-framework-Quartz (macOS only)")
+            _inj = _inj or (Injector if IS_MAC else plat.Injector)()
+        except (ImportError, OSError) as e:
+            if not _warned:
+                _warned = True
+                log.error("jog ignored: %s", "pyobjc-framework-Quartz is missing" if IS_MAC
+                          else f"cannot use /dev/uinput ({e}); run scripts/install-linux.sh")
             return
         injector = _inj
+    _warned = False
     for a in actions:
         if a[0] == "wheel":
             injector.wheel(a[1], a[2])

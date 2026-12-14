@@ -18,6 +18,7 @@ void proto_send(cJSON *msg);
 void proto_sendf(const char *type, const char *fields_fmt, ...);
 bool proto_host_alive(void);   // true if a host message arrived in the last few seconds (either link)
 bool proto_usb_alive(void);    // same, over the cable only
+bool proto_usb_plugged(void);  // a USB host is on the cable, whether or not the daemon talks yet
 proto_link_t proto_link(void);
 const char *proto_link_name(void);   // "usb" / "wifi" / "none"
 

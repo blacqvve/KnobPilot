@@ -9,13 +9,16 @@
 esp_err_t display_init(lv_display_t **out_disp);
 void display_set_brightness(int percent);   // 0..100
 int display_get_brightness(void);
+void display_set_backlight_cap(int percent);   // max effective backlight %, 0 = none (battery saver, #20)
 void display_backlight_on(void);   // apply the stored brightness (backlight starts off)
+void display_panel_sleep(bool sleep);   // LCD controller sleep in/out (dark screen on the battery); LVGL lock held
 
 // i2c bus shared by touch + haptics
 esp_err_t i2c_bus_init(i2c_master_bus_handle_t *out_bus);
 
 // touch.c
 esp_err_t touch_init(i2c_master_bus_handle_t bus, lv_display_t *disp);
+void touch_lowpower(bool on);   // let the touch chip auto-sleep (screen dark on the battery)
 
 // knob.c
 typedef void (*knob_cb_t)(int steps);   // +1 clockwise, -1 counter-clockwise
@@ -33,13 +36,16 @@ void haptic_play(haptic_t kind);
 void haptic_effect(uint8_t effect_id);   // raw DRV2605 library effect 1..123
 
 // battery.c
-esp_err_t battery_init(void);
+#define CHG_FULL_MIN 120   // estimated 0 -> 100 % on the cable
+esp_err_t battery_init(void);   // safe to call twice (the deep-sleep check runs before the rest of the boot)
+bool battery_on_cable(void);    // one raw reading: is there external power right now?
 int battery_mv(void);
 typedef struct {
     int mv;       // last reading of the board's 5V rail (the cell itself when on the battery)
     int avg_mv;   // smoothed cell voltage (0 on external power)
     int pct;      // estimated charge, -1 = not measured yet (only measurable on the battery)
     bool ext;     // external power (USB host or charger)
+    int ext_s;    // seconds since the cable went in, 0 on the battery
 } battery_state_t;
 void battery_poll(battery_state_t *out);   // take a reading (power task, every few seconds)
 battery_state_t battery_state(void);       // last reading

@@ -129,7 +129,7 @@ static void dm_home_render(void)
     if (lv_obj_get_style_bg_opa(dm_time, 0) != to) lv_obj_set_style_bg_opa(dm_time, to, 0);
     st_textf(dm_mail, LV_SYMBOL_ENVELOPE "%d", LV_MIN(s_unread, 99));
     st_hide(dm_mail_pill, !s_unread);
-    st_textf(dm_vol, "%d", s_vol);
+    st_textf(dm_vol, "%s", vol_str());
     st_tcol(dm_vol, s_muted ? C_DIM : turning ? C_AMBER : C_TEXT);
     st_text(dm_vol_cap, s_muted ? "MUTE" : "VOL");
     st_tcol(dm_vol_cap, turning ? C_AMBER : C_DIM);

@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import socket
 import time
 import uuid
 from typing import Optional
@@ -52,6 +53,11 @@ class Daemon:
                              wifi=bool(self.cfg.get("wifi", True)), knob_host=str(self.cfg.get("knob_host", "")))
         from .ports.ha import HAPort   # port: Home Assistant + printer, polls only while its page is visible
         self.ha = HAPort(self.cfg, lambda msg: self.device.send(msg), self._run)
+        from .battery_log import BatteryLog   # history + drain report (#19)
+        self.bat_log = BatteryLog()
+        self._dark = False
+        self._pwr_every = 0   # power analysis (#20): seconds between samples, 0 = off
+        self._page = ""                    # page the knob shows, for the drain report
         self.knob_bat: dict = {}           # last {"t":"bat"} from the knob: mv, pct, ext, link (#18)
         self._wifi_fut: Optional[asyncio.Future] = None
         self._wifi_want = "wifi"           # reply type the pending _wifi_cmd waits for
@@ -100,7 +106,7 @@ class Daemon:
 
     def _on_connect(self) -> None:
         # Opening the port resets the chip; the knob sends "hello" once its UI is up, then we sync.
-        self.device.send({"t": "hello"})
+        self.device.send({"t": "hello", "name": socket.gethostname().split(".")[0]})
 
     def _push_theme(self, force: bool = False) -> None:
         name, pal, src = theme.current(self.cfg.get("theme", "auto"))
@@ -145,6 +151,10 @@ class Daemon:
             if m.get("ext") != self.knob_bat.get("ext") and "ext" in m:
                 log.info("knob %s (%s mV)", "on external power" if m.get("ext") else f"on battery, {m.get('pct')}%", m.get("mv"))
             self.knob_bat = m
+            self.bat_log.knob(m, self._page)
+            if not IS_MAC and "pct" in m and "ext" in m:   # Omarchy Gadget Batteries plugin shows the knob too
+                from . import battery_log
+                battery_log.write_external(m)
             if m.get("ip"):
                 self.device.remember_ip(str(m["ip"]))
         elif t in ("wifi", "wifi_scan"):
@@ -153,14 +163,22 @@ class Daemon:
             if self._wifi_fut and not self._wifi_fut.done() and t == self._wifi_want:
                 self._wifi_fut.set_result(m)
         elif t == "pair":
-            log.debug("knob %s paired with this computer", m.get("id"))
+            log.info("knob %s paired with this computer", m.get("id"))
         elif t == "hello":
             log.info("knob fw %s over %s, battery %s mV", m.get("fw"), self.device.transport, m.get("bat_mv"))
+            self._page = str(m.get("page") or self._page)
             self.ha.page_changed(m.get("page"))   # a knob that stayed on the Home Assistant page keeps polling
             if "ext" in m:
                 self.knob_bat = {"mv": m.get("bat_mv"), "pct": m.get("pct"), "ext": m.get("ext")}
             # Knob (re)booted or answered our hello: its UI is ready, push everything again.
+            self._dark = False   # a fresh boot has its screen on; it says "dark" again when it goes off
+            if self.device.transport == "usb":
+                # The pair message sent at connect often arrives while the knob is still booting (opening the
+                # serial port can reset it) and is lost: say it again now that the knob is ready.
+                self.device.send({"t": "pair", "key": self.device.key.hex()})
             self._sync_knob()
+            if self._pwr_every:   # a rebooted knob forgot that analysis was on
+                self.device.send({"t": "pwr", "on": 1, "s": self._pwr_every})
             self._art_key = None  # knob lost its artwork buffer on reboot
             self._sessions_sig = ""
             self._usage_sig = ""
@@ -190,8 +208,14 @@ class Daemon:
                 fut.set_result(m.get("decision", "terminal"))
         elif t in ("snap_begin", "snap", "snap_end"):
             self._on_snap(m)
+        elif t == "pwr":
+            from . import power_log
+            power_log.sample(m)
+        elif t == "dark":
+            self._dark = bool(m.get("on"))   # knob screen is off: slow the periodic pushes (#20)
         elif t == "page":
             log.debug("page -> %s", m.get("name"))
+            self._page = str(m.get("name") or "")
             self.ha.page_changed(m.get("name"))
         elif t == "theme_mode":
             # Picked on the knob's Theme page: Auto follows what we send, Manual pins a stock theme.
@@ -399,7 +423,7 @@ class Daemon:
                 await self._push_state()
             except Exception:
                 log.exception("state push failed")
-            await asyncio.sleep(2.0)
+            await asyncio.sleep(10.0 if self._dark else 2.0)
 
     async def _stats_loop(self) -> None:
         while True:
@@ -409,7 +433,7 @@ class Daemon:
                     self.device.send(self.stats.game_msg)
             else:
                 self.stats.sample()
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(5.0 if self._dark else 1.0)
 
     async def _battery_loop(self) -> None:
         """Peripheral batteries every 60 s (and at once after the knob (re)boots: sig reset)."""
@@ -423,6 +447,7 @@ class Daemon:
                     # Always resend: the knob drops it while its UI is still booting, and it is tiny.
                     self._bat_sig = "sent"
                     self.device.send({"t": "bt", "items": devs})
+                    self.bat_log.devices(devs)
                 except Exception:
                     log.exception("battery poll failed")
             for _ in range(60):
@@ -580,6 +605,17 @@ class Daemon:
                                           "pending": len(self.pending), "sessions": self.sessions,
                                           "jog": jog_status(), "ha": self.ha.status(),
                                           "media_control": self._media_control()}) + "\n").encode())
+            elif op == "battery_report":
+                from .battery_log import load, report
+                writer.write((json.dumps(report(load(self.bat_log.path), float(req.get("days") or 7))) + "\n").encode())
+                await writer.drain()
+                return
+            elif op == "power":
+                self._pwr_every = int(req.get("s") or 0) if req.get("on") else 0
+                self.device.send({"t": "pwr", "on": 1 if self._pwr_every else 0, "s": self._pwr_every or 5})
+                writer.write((json.dumps({"ok": True, "every": self._pwr_every}) + "\n").encode())
+                await writer.drain()
+                return
             elif op == "apply_config":
                 self.apply_config()
             elif op in ("secret", "test", "hub_import"):

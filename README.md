@@ -14,15 +14,15 @@ A desk knob for your computer, built on the Waveshare ESP32-S3-Knob-Touch-LCD-1.
 - **Inbox**: chat notifications (Discord, WhatsApp, Slack, ...).
 - **Claude**: running Claude Code sessions, plan limits, context usage.
 - **Approvals**: a Claude Code permission request pops up; turn to Allow / Terminal / Deny. It opens on Terminal and never approves anything by itself.
-- **Jog**: the knob as a scroll / zoom / frame-step / volume wheel for the Mac (tap = next mode, hold = list). Needs Accessibility for `/Applications/KnobPilot.app`; works only while the daemon runs.
+- **Jog**: the knob as a scroll / zoom / frame-step / volume wheel for the computer (tap = next mode, hold = list). On the Mac it needs Accessibility for `/Applications/KnobPilot.app`, on Linux `/dev/uinput` access (set up by `scripts/install-linux.sh`); works only while the daemon runs.
 - **Smart home** and **Printer** (Home Assistant): toggle lights/switches, set a climate target (long press a climate row, then turn), print progress and pause / resume / stop (two taps). Set `ha` in `~/.knobpilot/config.json` and run `knobpilot ha set-token`; the daemon polls only while the page is open.
-- **Battery**, **game mode**, **audio output switcher**, sleep clock, 12 themes and 7 drawing styles.
+- **Battery**, **game mode**, **audio output switcher**, sleep clock, 12 themes and 7 drawing styles. On Linux the game FPS comes from MangoHud with no per-game launch options (`scripts/setup-mangohud.sh`, part of the installer; native OpenGL games still need `mangohud %command%`).
 
 Firmware in `firmware/` (ESP-IDF 5.5, LVGL 9), a Python daemon on the computer in `host/`, JSON lines over USB or Wi-Fi ([docs/PROTOCOL.md](docs/PROTOCOL.md)). macOS and Linux.
 
 ## Wireless
 
-With a battery fitted the knob works without the cable. Once, with the cable plugged in: `knobpilot wifi set` (asks for the network and password). From then on, unplug it and the daemon finds it over Wi-Fi; plug it back in and it switches to the cable by itself. The knob shows its own battery on the Battery page, warns at 20 % and 10 %, turns the screen off sooner on battery and sleeps when empty (turn the knob to wake). `knobpilot wifi` shows the state, `knobpilot wifi off` forgets the network.
+With a battery fitted the knob works without the cable. Once, with the cable plugged in: `knobpilot wifi set` (asks for the network and password). From then on, unplug it and the daemon finds it over Wi-Fi; plug it back in and it switches to the cable by itself. The knob shows its own battery on the Battery page (and, on the cable, how long it has been charging), warns at 20 % and 10 %, turns the screen off sooner on battery, goes to deep sleep after 10 minutes untouched or when empty (turn the knob to wake; [docs/BATTERY.md](docs/BATTERY.md)). `knobpilot wifi` shows the state, `knobpilot wifi off` forgets the network.
 
 ## Releases (macOS app + firmware)
 

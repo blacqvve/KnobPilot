@@ -129,7 +129,7 @@ class Device:
             if warning and warning != last_warning:
                 log.warning(warning)
             last_warning = warning
-            time.sleep(1.5)
+            self.beacons.arrived.wait(1.5)
 
     # ---------- USB ----------
     def _serial_session(self, port: str) -> None:
@@ -186,6 +186,9 @@ class Device:
 
     # ---------- Wi-Fi ----------
     def _wifi_target(self) -> Optional[tuple[str, int]]:
+        if self.beacons.arrived.is_set():   # it just woke up: the earlier failures were its sleep (#29)
+            self.beacons.arrived.clear()
+            self._tcp_fail_until = 0.0
         if not self.wifi or time.monotonic() < self._tcp_fail_until:
             return None
         addr = self.beacons.latest()
@@ -215,28 +218,36 @@ class Device:
 
     def _tcp_session(self, addr: tuple[str, int]) -> None:
         try:
-            sock = socket.create_connection(addr, timeout=3)
+            sock = socket.create_connection(addr, timeout=1.5)
         except OSError as e:
+            # Nobody there: most likely asleep. Keep knocking (about every 2 s) so a wake is picked up even
+            # when a firewall eats the beacon (#29); a beacon that does arrive cuts the pause short.
             log.debug("connect %s:%d failed: %s", addr[0], addr[1], e)
-            self._tcp_fail_until = time.monotonic() + 3
+            self.beacons.arrived.wait(0.5)
             return
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
         buf = bytearray()
         knob_id = link.handshake(sock, self.key, buf)
         if not knob_id:
-            log.warning("knob at %s:%d refused the link key: plug it in with the USB cable once to pair it", *addr)
+            # Right after the cable comes out the knob is still switching over from USB and drops the first
+            # attempt: try again soon, and only complain when it keeps happening.
+            self._refused = getattr(self, "_refused", 0) + 1
+            if self._refused in (3, 20):
+                log.warning("knob at %s:%d refused the link key: plug it in with the USB cable once to pair it", *addr)
             sock.close()
-            self._tcp_fail_until = time.monotonic() + 30
+            self._tcp_fail_until = time.monotonic() + (4 if self._refused < 10 else 30)
             return
         # Writes may wait a while (the knob renders a full frame, or its radio dozes on battery); reads
         # are polled with select so the cable check below still runs.
         sock.settimeout(15)
         self.knob_id = knob_id
+        self._refused = 0
         self._attach(sock, "wifi", f"{addr[0]}:{addr[1]}")
         log.info("connected to %s at %s:%d (Wi-Fi)", knob_id, *addr)
         self._on_connect()
-        state = {"check": time.monotonic(), "rx": time.monotonic(), "pending": bytes(buf)}
+        t_up = time.monotonic()
+        state = {"check": t_up, "rx": t_up, "pending": bytes(buf)}
 
         def read() -> bytes:
             if state["pending"]:
@@ -248,6 +259,11 @@ class Device:
                 if find_port()[0]:   # the cable came back: it wins
                     log.info("knob plugged in: leaving Wi-Fi for USB")
                     raise OSError("usb")
+                # A beacon means the knob restarted (style switch, crash, battery): it has no client, and our
+                # socket is dead without a FIN. Do not wait for the 45 s silence timeout.
+                if self.beacons.seen_after(t_up + 1.0):
+                    log.info("knob restarted: reconnecting")
+                    raise OSError("restarted")
             if now - state["rx"] > 45:   # the knob reports its battery every 30 s
                 raise OSError("silent")
             if not select.select([sock], [], [], 0.5)[0]:

@@ -1,5 +1,6 @@
 // CST816 capacitive touch over the shared I2C bus, exposed to LVGL as a pointer input device.
 #include "hw.h"
+#include "pwr.h"
 #include "board.h"
 
 #include "driver/gpio.h"
@@ -26,6 +27,7 @@ esp_err_t i2c_bus_init(i2c_master_bus_handle_t *out_bus)
 
 static bool touch_read(uint16_t *x, uint16_t *y)
 {
+    pwr_count(PWR_TOUCH, 1);
     uint8_t reg = 0x00;
     uint8_t d[7] = {0};
     if (i2c_master_transmit_receive(s_dev, &reg, 1, d, sizeof(d), 20) != ESP_OK) return false;
@@ -89,4 +91,13 @@ esp_err_t touch_init(i2c_master_bus_handle_t bus, lv_display_t *disp)
     lvgl_port_unlock();
     ESP_LOGI(TAG, "ready");
     return ESP_OK;
+}
+
+// Battery saver (#20): with the screen dark the CST816 may fall asleep by itself (it wakes on touch; the
+// first tap can be eaten, the knob wakes the screen too). Lit: auto-sleep off so no tap is lost.
+void touch_lowpower(bool on)
+{
+    if (!s_dev) return;
+    uint8_t v[2] = {0xFE, on ? 0x00 : 0x01};
+    i2c_master_transmit(s_dev, v, 2, 50);
 }

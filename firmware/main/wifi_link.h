@@ -12,3 +12,4 @@ void wifi_link_kick(void);               // drop the TCP client (the host came b
 void wifi_link_power(bool on_battery);   // modem sleep on battery, full power on the cable
 const char *wifi_link_state(void);       // "off" / "nomem" / "connecting" / "up" (has an IP) / "linked" (host connected)
 void wifi_link_ip(char *out, int len);   // current IP ("" when not up)
+const char *wifi_link_ssid(void);        // network in use or about to be tried ("" = none saved)

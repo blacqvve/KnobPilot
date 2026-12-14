@@ -28,3 +28,5 @@ graphify-out/.graphify_build_state.json
 # editor index caches (absolute local paths)
 .cache/
 dist/
+coprocessor/build/
+coprocessor/sdkconfig

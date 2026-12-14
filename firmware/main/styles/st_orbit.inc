@@ -71,13 +71,13 @@ static void ob_vol_render(lv_obj_t *arc, lv_obj_t *pl, bool turning)
     lv_color_t vc = s_muted ? C_DIM : C_AMBER;
     if (!lv_color_eq(lv_obj_get_style_arc_color(arc, LV_PART_INDICATOR), vc)) lv_obj_set_style_arc_color(arc, vc, LV_PART_INDICATOR);
     ob_size(pl, turning ? 48 : 44);
-    ob_place(pl, 135 + 270 * s_vol / 100, OB_VOL_R, 180, 180);
+    ob_place(pl, 135 + 270 * (s_vol_known ? s_vol : 50) / 100, OB_VOL_R, 180, 180);
     st_bgcol(pl, vc);
     lv_obj_t *l = ob_planet_lbl(pl);
     st_tcol(l, on_col(vc));
     lv_obj_set_style_text_font(l, turning ? &kp_font_20 : OB16, 0);
     if (s_muted) st_text(l, LV_SYMBOL_MUTE);
-    else st_textf(l, "%d", s_vol);
+    else st_textf(l, "%s", vol_str());
 }
 
 static lv_obj_t *ob_key(lv_obj_t *p, int cx, int cy, int d, bool main, const char *sym, const char *id, bool game)

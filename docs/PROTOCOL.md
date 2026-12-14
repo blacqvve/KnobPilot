@@ -7,7 +7,8 @@ Lines that do not start with `{` (ROM boot text) are ignored by the host. Firmwa
 
 | t | fields | effect |
 |---|---|---|
-| `hello` | | knob replies `hello` (and `theme_mode`) |
+| `hello` | `name`? | knob replies `hello` (and `theme_mode`); `name` is the computer's host name, shown while it syncs after a wake |
+| `connect` | | debug: show the wake-from-sleep connection ring (below) |
 | `ping` | | knob replies `pong` with `bat_mv` |
 | `pair` | `key` 64 hex chars | **USB only.** This computer's Wi-Fi link key (`~/.knobpilot/link.key`). The daemon sends it on every cable connect; the knob keeps the last one in NVS and replies `pair` `ok`, `id` |
 | `wifi` | `ssid`, `pass` · or `forget` (ssid) · or `off` 1 · or `scan` 1 · or nothing | **USB only** (refused over TCP, so listing is USB-only too; the daemon caches the last `nets` list for the Wi-Fi case). The knob keeps up to 5 networks (slot 0 = newest). `ssid`+`pass`: add, or update the password of a saved ssid; either way it moves to the front and the knob reconnects. `forget`: remove that one network. `off` 1: **forget all networks and turn Wi-Fi off** (unchanged meaning). Nothing: just report. Reply `wifi`: `state` off/connecting/up/linked, `nets` `[{ssid, cur?:true}]` (`cur` = the network joined or being joined; never passwords), `ssid` (current, else first saved; kept for older hosts), `ip`, `rssi`, `id`, `paired`. `scan` 1: reply `wifi_scan` instead (below) |
@@ -43,9 +44,11 @@ Lines that do not start with `{` (ROM boot text) are ignored by the host. Firmwa
 | `btn` | `page`, `id` | button tapped |
 | `answer` | `id`, `decision` allow/deny/terminal | approval answered |
 | `page` | `name` theme/home/system/inbox/claude/bt | page changed |
+| `dark` | `on` 1/0 | Backlight went off / came back (idle face on the battery). The daemon sends its periodic stats and state pushes every 5-10 s instead of 1-2 s meanwhile (#20) |
+| `pwr` | `dt` ms, `mhz`, `c0`/`c1` core busy per mille, `top` [[task,per mille]x3], `fps` frames/s, `touch` reads/s, `knob` timer ticks/s, `hap` effects, `txb`/`rxb` B/s, `rxm` msg/s, `scr` lit/dim/dark/game, `bl` %, `ref` refresh ms, `mv`/`avg`, `ext`, `link`, `rssi`, `heap` internal free, `page` | Power analysis sample (#20), only while the host asked for it with `{"t":"pwr","on":1,"s":5}` (1-60 s; `on` 0 stops). `knobpilot power on/watch/mark/report` drives it; samples go to `~/.knobpilot/power.jsonl` |
 | `menu` | `open` 1 | main menu opened (informational; the host ignores it) |
 | `theme_mode` | `auto` bool, `id` (stock theme id when `auto` is false) | theme picked on the knob's Theme page; also sent after `hello` |
-| `bat` | `mv`, `pct` (-1 = unknown), `ext` 1 = on external power, `link` usb/wifi, `ip` Wi-Fi address or "" | knob battery, every 30 s and on change |
+| `bat` | `mv`, `pct` (-1 = unknown), `ext` 1 = on external power, `ext_s` seconds on it, `link` usb/wifi, `ip` Wi-Fi address or "" | knob battery, every 30 s and on change |
 | `pong` | `bat_mv` | reply to `ping` |
 | `log` | `m` | firmware log line |
 | `art_retry` | `id` | cover arrived incomplete; host resends |
@@ -102,11 +105,21 @@ button shows one dot per waiting kind, and a side swipe shows the new page's nam
 the game curtain (the band hides the button; a long press still works), the idle face, an approval or the theme
 preview. Debug: `{"t":"goto","page":"menu"}` opens it; `tools/sim/menu.sh <style> <name> [worst]` renders it.
 
+## Wake from deep sleep (#29)
+A wake is a reboot, but it skips the boot animation (power-on still plays it) and shows the connection ring
+(`firmware/main/connect.inc`): Wi-Fi, computer, data (the first `state` with `vol`). A turn changes nothing
+until then; a tap (after 2 s) skips to Home, which shows `--`, "Not connected" and a badge that reopens the ring.
+To be quick the knob keeps the last access point's channel and BSSID across sleep (no scan; a failure falls back
+to the scan), asks DHCP for its last address and beacons as soon as it has one; the daemon connects the moment
+a knob that was silent announces itself. Where a firewall eats beacons it keeps knocking on the last address about
+every 2 s.
+
 ## Wi-Fi link and battery (#18)
 
 **Links.** The knob joins the network stored with `wifi` (`knobpilot wifi set`, over the cable) and listens on
 TCP **7720**. While no host is linked and nothing talks on the cable it broadcasts
-`{"t":"beacon","id":"kp-xxxxxx","port":7720}` on UDP **7721** every 2 s; the daemon connects to the sender. Without a
+`{"t":"beacon","id":"kp-xxxxxx","port":7720}` on UDP **7721** every 2 s (6 s on the battery; at once and every
+0.5 s for the first seconds after joining); the daemon connects to the sender. Without a
 beacon (a firewall such as ufw drops it) it tries `knob_host` from `config.json`, else the address the knob last
 reported in `bat` while on the cable (`~/.knobpilot/knob_ip`). A fresh flash without a stored network never turns
 Wi-Fi on; a boot after a crash skips it once. **Several networks:** the knob scans and joins the strongest saved network
@@ -136,9 +149,19 @@ USB can link over Wi-Fi.
 the cable; on the battery it is expected to be the cell voltage (3.3-4.2 V). Not measured on battery yet: if it still
 reads ~4.7 V without the cable, the battery board boosts the rail and the percentage cannot work. So ≥ 4.45 V (hysteresis 4.35 V) = external power (any USB source or charger); below it
 the knob estimates the charge from a LiPo curve (smoothed, only falls). It cannot measure the cell while plugged in.
-On the battery: Wi-Fi modem sleep, backlight off after at most 2 min idle, a toast at 20 % and 10 %, a **KnobPilot**
+On the battery: Wi-Fi modem sleep, CPU 160 MHz, backlight capped at 60 %, idle face after 15 s and backlight off after 1 min at most, display refresh 10 fps on the idle face (1 fps once dark), a toast at 20 % and 10 %, a **KnobPilot**
 row on the Battery page (and in the idle-face line / menu badge), and below 3.4 V for 30 s a "Battery empty" card and
 deep sleep (turn the knob to wake). On the cable Wi-Fi runs at full power and nothing sleeps.
+On the cable the **KnobPilot** row stays with the last known percent and the green charging bolt (the cell cannot be
+measured there, so the value is an estimate: the one from before plugging in plus a climb of 100 % in 120 min). With no
+value from before (never on the battery since it was cleared) the row shows the least it can be after that time
+on the cable (`12%+`), and `~100%` once the 120 min are over.
+
+**History and report (#19).** The daemon appends the knob's `bat` (at most once a minute unless the percent, cable state or
+page changed, with the page shown and the link) and every peripheral percent change to `~/.knobpilot/battery.jsonl`
+(90 days kept). `knobpilot battery [--days N] [--json]` (or socket op `battery_report`) sums each on-battery step's
+percent drop per page and per link (where the cell goes), the %/h rate, an estimated time left and plug-in count, plus
+drain rate / time left per peripheral.
 Debug (sim): `kbat <pct> <ext>`, `linkev <0|1>`, `batempty`.
 
 ## KnobOS port (append-only)
@@ -151,7 +174,7 @@ knob sends the turns, the daemon injects the input (`host/knobpilot/ports/jog.py
 
 | direction | t | fields | effect |
 |---|---|---|---|
-| knob → host | `jog` | `mode`, `d` (+cw / −ccw notches), `x`? (speed multiplier 1/2/4/7/12, scroll modes only, default 1) | `scroll_v` wheel `-d*x` lines (clockwise = down) · `scroll_h` · `zoom` Cmd+`=` / Cmd+`-` (`|d|` times, max 8) · `frames` Right / Left arrow · `volume` ±2 % per notch through the daemon's volume path |
+| knob → host | `jog` | `mode`, `d` (+cw / −ccw notches), `x`? (speed multiplier 1/2/4/7/12, scroll modes only, default 1) | `scroll_v` wheel `-d*x` lines (clockwise = down) · `scroll_h` · `zoom` Cmd+`=` / Cmd+`-` (`|d|` times, max 8) · `frames` Right / Left arrow · `volume` ±2 % per notch through the daemon's volume path. Linux: uinput, Ctrl + keypad `+` / `-` for zoom |
 
 Injection needs the Accessibility permission for the app that runs the daemon (`/Applications/KnobPilot.app`). Without it the daemon
 drops `jog` input (volume still works), logs one error line and reports `"jog": {"accessibility": false}` in `knobpilot status`.

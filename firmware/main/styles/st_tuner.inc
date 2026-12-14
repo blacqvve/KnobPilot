@@ -222,13 +222,13 @@ static void tn_home_render(void)
     scale_set(tn_scale, s_vol, s_muted ? C_DIM : C_AMBER, C_DIM, c_line());
     char b[24];
     if (s_muted) snprintf(b, sizeof(b), "MUTED");
-    else snprintf(b, sizeof(b), "VOL %d", s_vol);
+    else snprintf(b, sizeof(b), "VOL %s", vol_str());
     tn_pointer_set(tn_pill, tn_pill_l, tn_notch, s_muted ? C_DIM : C_AMBER, b);
     lv_opa_t art_opa = turning ? LV_OPA_30 : LV_OPA_COVER;
     if (lv_obj_get_style_opa(tn_art, 0) != art_opa) lv_obj_set_style_opa(tn_art, art_opa, 0);
     st_hide(tn_big, !turning);
     st_hide(tn_big_cap, !turning);
-    st_textf(tn_big, "%d", s_vol);
+    st_textf(tn_big, "%s", vol_str());
     st_hide(tn_mail_pill, turning || !s_unread);
     st_textf(tn_mail, LV_SYMBOL_ENVELOPE " %d", LV_MIN(s_unread, 99));
     st_hide(tn_time, turning);

@@ -1,15 +1,23 @@
 #include "hw.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
 #include "board.h"
 
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
+#include "nvs.h"
+#include "esp_attr.h"
+#include "esp_system.h"
+#include "esp_timer.h"
 
 static adc_oneshot_unit_handle_t s_adc;
 static adc_cali_handle_t s_cali;
 
 esp_err_t battery_init(void)
 {
+    if (s_adc) return ESP_OK;
     const adc_oneshot_unit_init_cfg_t ucfg = { .unit_id = ADC_UNIT_1 };
     ESP_ERROR_CHECK(adc_oneshot_new_unit(&ucfg, &s_adc));
     const adc_oneshot_chan_cfg_t ccfg = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
@@ -42,9 +50,12 @@ int battery_mv(void)
 #define EXT_ON_MV   4450
 #define EXT_OFF_MV  4350
 
-// Resting single-cell LiPo, slightly lowered for the ~150 mA the knob draws.
+bool battery_on_cable(void) { return battery_mv() >= EXT_OFF_MV; }
+
+// Single-cell LiPo under the knob's own load. The top is measured: after 4.6 h on the cable the cell reads
+// 4016-4062 mV here, never the 4.15-4.2 V of a resting full cell, which showed a full one as 85 % (#27).
 static const struct { int mv, pct; } CURVE[] = {
-    { 4150, 100 }, { 4050, 90 }, { 3970, 80 }, { 3900, 70 }, { 3840, 60 }, { 3790, 50 },
+    { 4040, 100 }, { 3970, 80 }, { 3900, 70 }, { 3840, 60 }, { 3790, 50 },
     { 3750, 40 }, { 3720, 30 }, { 3690, 20 }, { 3650, 10 }, { 3550, 5 }, { 3400, 0 },
 };
 
@@ -61,18 +72,90 @@ int battery_pct_from_mv(int mv)
     return 0;
 }
 
+// On the cable the cell cannot be read (no fuel gauge or charge pin on this board), so the percent is an
+// estimate: the last value measured on the battery (kept in NVS, it survives a reboot or a flash) plus a
+// linear climb that takes CHG_FULL_MIN minutes for 0 -> 100 %. Real again as soon as the cable is pulled.
+#define BAT_NVS_NS   "kp_bat"
+// Not "pct": firmware before #23 could save a false 100 there, and NVS survives a flash. With no saved value the
+// percent is unknown on the cable until the first reading on the battery, or a full charge's time on the cable.
+#define BAT_NVS_KEY  "pct2"
 static battery_state_t s_state = { .mv = 0, .avg_mv = 0, .pct = -1, .ext = true };
 static int s_settle;   // samples to skip after leaving the cable (the rail sags, then recovers)
+static int s_chg_acc;   // charge climb accumulator, 1/1000 %
+
+// NVS writes disable the flash cache, which is only legal from a task whose stack is in internal RAM. The power
+// task's stack lives in PSRAM (internal RAM is the display's), so it hands the percent to this small task:
+// writing from the power task asserted (esp_task_stack_is_sane_cache_disabled) and restarted the knob on battery.
+static QueueHandle_t s_store_q;
+
+static void pct_store_task(void *arg)
+{
+    int pct;
+    for (;;) {
+        if (xQueueReceive(s_store_q, &pct, portMAX_DELAY) != pdTRUE) continue;
+        nvs_handle_t h;
+        if (nvs_open(BAT_NVS_NS, NVS_READWRITE, &h) != ESP_OK) continue;
+        nvs_set_i8(h, BAT_NVS_KEY, (int8_t)pct);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+static void pct_store(int pct)
+{
+    if (!s_store_q) {
+        s_store_q = xQueueCreate(4, sizeof(int));
+        if (!s_store_q || xTaskCreate(pct_store_task, "batnvs", 3072, NULL, 1, NULL) != pdPASS) return;
+    }
+    xQueueSend(s_store_q, &pct, 0);
+}
+
+static int pct_load(void)
+{
+    nvs_handle_t h;
+    int8_t v = -1;
+    if (nvs_open(BAT_NVS_NS, NVS_READONLY, &h) != ESP_OK) return -1;
+    if (nvs_get_i8(h, BAT_NVS_KEY, &v) != ESP_OK) v = -1;
+    nvs_close(h);
+    return v;
+}
+
+static int s_stored = -1;   // last percent written to NVS
+static bool s_loaded;
+
+// When the cable went in (#24), for the charging time. The copy in RTC memory carries it over a software
+// restart (a style switch), which restarts the clock but not the charging.
+static int64_t s_ext_from_us;
+static RTC_NOINIT_ATTR int s_ext_rtc_s;
 
 void battery_poll(battery_state_t *out)
 {
     int mv = battery_mv();
     s_state.mv = mv;
     bool was_ext = s_state.ext;
-    if (s_state.ext ? mv < EXT_OFF_MV : mv >= EXT_ON_MV) s_state.ext = !s_state.ext;
+    // Leaving the cable takes two low readings in a row: charging a flat cell the rail can sag once (#22),
+    // which read as "on battery" and jumped the percent to 100.
+    static int low;
+    low = mv < EXT_OFF_MV ? low + 1 : 0;
+    if (s_state.ext ? low >= 2 : mv >= EXT_ON_MV) s_state.ext = !s_state.ext;
+    if (!s_loaded) {   // first reading after boot: the percent from the last time on the battery
+        s_loaded = true;
+        s_stored = pct_load();
+        if (s_state.ext) s_state.pct = s_stored;
+        if (esp_reset_reason() == ESP_RST_SW) s_ext_from_us = -(int64_t)s_ext_rtc_s * 1000000;
+    }
     if (s_state.ext) {
         s_state.avg_mv = 0;
+        if (!was_ext && s_state.pct >= 0 && s_state.pct != s_stored) pct_store(s_stored = s_state.pct);   // plugged in: remember where it stood
+        s_chg_acc += 100000 / (CHG_FULL_MIN * 12);   // one poll = 5 s
+        while (s_chg_acc >= 1000) {
+            s_chg_acc -= 1000;
+            if (s_state.pct >= 0 && s_state.pct < 100) s_state.pct++;
+        }
+        // Kept while it climbs, so a reboot or a flash does not fall back to the value at plug-in.
+        if (s_state.pct >= 0 && (s_state.pct - s_stored >= 5 || (s_state.pct == 100 && s_stored != 100))) pct_store(s_stored = s_state.pct);
     } else {
+        s_chg_acc = 0;
         if (was_ext || !s_state.avg_mv) {
             s_state.avg_mv = mv;
             s_settle = was_ext ? 2 : 0;
@@ -86,7 +169,12 @@ void battery_poll(battery_state_t *out)
         } else if (s_state.pct < 0 || p < s_state.pct || p > s_state.pct + 5) {
             s_state.pct = p;   // only falls on the battery (load ripple), unless it clearly jumped up
         }
+        if (s_state.pct >= 0 && (s_stored < 0 || s_stored - s_state.pct >= 5)) pct_store(s_stored = s_state.pct);   // survives a flat-battery reboot
     }
+    if (s_state.ext && !was_ext) s_ext_from_us = esp_timer_get_time();
+    s_state.ext_s = s_state.ext ? (esp_timer_get_time() - s_ext_from_us) / 1000000 : 0;
+    s_ext_rtc_s = s_state.ext_s;
+    if (s_state.ext && s_state.ext_s >= CHG_FULL_MIN * 60 && s_state.pct < 0) s_state.pct = 100;   // full wherever it started
     if (out) *out = s_state;
 }
 

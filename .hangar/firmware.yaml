@@ -2,10 +2,10 @@ resources:
   - id: knobpilot.firmware
     kind: job
     name: Firmware derle
-    desc: ESP-IDF v5.5.6 + LVGL 9 (~/esp/idfenv.sh)
+    desc: ESP-IDF v5.5.6 + LVGL 9 (idfenv.sh, ~/esp ya da ~/.local/share/toolchains/esp altında)
     group: jobs
     cwd: firmware
-    run: "~/esp/idfenv.sh idf.py build"
+    run: 'idf=~/esp/idfenv.sh; [ -f "$idf" ] || idf=~/.local/share/toolchains/esp/idfenv.sh; bash "$idf" idf.py build'
     timeout: 15m
     estimate: 2m
     result: { exit: true }
@@ -17,7 +17,7 @@ resources:
         danger: caution
         group: deploy
         cwd: firmware
-        run: "~/esp/idfenv.sh idf.py -p {port} flash"
+        run: 'idf=~/esp/idfenv.sh; [ -f "$idf" ] || idf=~/.local/share/toolchains/esp/idfenv.sh; bash "$idf" idf.py -p {port} flash'
         params:
           port: { type: serial, usb: "303A:1001" }
         holds: ["usb:303A:1001"]
@@ -33,7 +33,7 @@ resources:
         danger: destructive
         group: maintenance
         cwd: .
-        run: "~/esp/idfenv.sh esptool.py --port {port} write_flash 0 backup/factory_16MB.bin"
+        run: 'idf=~/esp/idfenv.sh; [ -f "$idf" ] || idf=~/.local/share/toolchains/esp/idfenv.sh; bash "$idf" esptool.py --port {port} write_flash 0 backup/factory_16MB.bin'
         params:
           port: { type: serial, usb: "303A:1001" }
         holds: ["usb:303A:1001"]

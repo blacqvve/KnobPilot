@@ -30,6 +30,7 @@
 #include "esp_attr.h"
 #include "hw.h"
 #include "proto.h"
+#include "wifi_link.h"
 #include "board.h"
 
 static const char *TAG = "ui";
@@ -297,10 +298,21 @@ static lv_obj_t *s_tv;
 static lv_obj_t *s_link_dot;
 static int s_page;
 static volatile bool s_ui_ready;   // host messages are ignored until the UI objects exist
+// wake ring (#29, connect.inc): what the code above it needs to know
+static bool s_cn_skipped;          // ring closed without a connection: badge on Home
+static bool cn_active(void);
 
 // home
 static lv_obj_t *s_vol_arc, *s_vol_lbl, *s_vol_unit, *s_time_lbl, *s_title_lbl, *s_artist_lbl, *s_play_btn_lbl;
 static int s_vol = 50;
+static bool s_vol_known = true;   // false between a wake and the computer's first volume (#29)
+static const char *vol_str(void)
+{
+    static char b[8];
+    if (s_vol_known) snprintf(b, sizeof(b), "%d", s_vol);
+    else snprintf(b, sizeof(b), "--");
+    return b;
+}
 static bool s_muted;
 static int64_t s_vol_local_until;   // ignore host volume echoes briefly after local knob moves
 
@@ -352,6 +364,7 @@ static char s_bt_name[MAX_BT][32];    // full name (page rows)
 static char s_bt_short[MAX_BT][12];   // short name (idle faces)
 static char s_bt_kind[MAX_BT];        // k keyboard, m mouse, h headset, b other
 static bool s_bt_chg[MAX_BT];         // plugged in / charging: bolt next to the percent
+static bool s_bt_unk[MAX_BT];         // percent unknown: s_bt_pct holds 100 only so it never counts as low
 
 // inbox
 static lv_obj_t *s_inbox_list, *s_inbox_empty, *s_inbox_status;
@@ -366,7 +379,9 @@ static uint32_t s_idle_ms = 30000;
 #define ORBIT_STEP_MS   60000
 #define ORBIT_PX        2
 static uint32_t s_off_ms = 10 * 60 * 1000;   // idle -> backlight off (0 = never)
-#define BAT_OFF_MS (2 * 60 * 1000)                // ... capped to this while on the battery (#18)
+#define BAT_IDLE_MS (15 * 1000)               // idle face after 15 s at most on the battery (#20)
+#define BAT_OFF_MS (60 * 1000)                // ... capped to this while on the battery (#18)
+#define BAT_SLEEP_MS (10 * 60 * 1000)         // untouched this long on the battery: deep sleep (#22)
 static bool s_kb_ext = true;                  // knob on external power (cable or charger)
 static uint32_t s_idle_since;                 // lv_tick when the idle face (or last wake-up of it) began
 static bool s_backlight_off;
@@ -615,7 +630,7 @@ static void home_render_volume(void)
         lv_label_set_text(s_vol_lbl, LV_SYMBOL_MUTE);
         lv_label_set_text(s_vol_unit, "muted");
     } else {
-        lv_label_set_text_fmt(s_vol_lbl, "%d", s_vol);
+        lv_label_set_text(s_vol_lbl, vol_str());
         lv_label_set_text(s_vol_unit, "volume");
     }
     game_render_volume();
@@ -1002,6 +1017,15 @@ static void bt_icon(lv_obj_t *parent, char kind, lv_color_t col)
     label(parent, &kp_font_14, col, sym);
 }
 
+// "73%", or "" while unknown (#23): never print the placeholder as a level.
+static const char *bt_pct_str(int i)
+{
+    static char b[8];
+    b[0] = 0;
+    if (!s_bt_unk[i]) snprintf(b, sizeof(b), "%d%%", s_bt_pct[i]);
+    return b;
+}
+
 static void bt_idle_fill(lv_obj_t *row, bool on_art)
 {
     lv_obj_clean(row);
@@ -1020,7 +1044,7 @@ static void bt_idle_fill(lv_obj_t *row, bool on_art)
         bt_icon(it, s_bt_kind[lo], on_art ? C_ONART_DIM : C_DIM);
         if (s_bt_chg[lo]) label(it, &kp_font_14, C_GREEN, LV_SYMBOL_CHARGE);
         label(it, &kp_font_14, s_bt_pct[lo] <= 30 ? bt_color(s_bt_pct[lo]) : (on_art ? C_ONART : C_TEXT), "");
-        lv_label_set_text_fmt(lv_obj_get_child(it, -1), "%d%%", s_bt_pct[lo]);
+        lv_label_set_text(lv_obj_get_child(it, -1), bt_pct_str(lo));
     }
 }
 
@@ -1038,7 +1062,8 @@ static void bt_draw(const cJSON *items)
     lv_obj_clean(s_bt_list);
     s_bt_empty = NULL;
     s_bt_focus = -1;
-    // Lowest battery first (#15): the one that needs a charger is the one you came for.
+    // Lowest battery first (#15): the one that needs a charger is the one you came for. The knob's own row leads
+    // while it charges ("top", #24): sorted by percent it sat below the fold.
     const cJSON *sorted[MAX_BT];
     int cnt = 0;
     const cJSON *it;
@@ -1046,7 +1071,9 @@ static void bt_draw(const cJSON *items)
     {
         if (cnt >= MAX_BT) break;
         int k = cnt++;
-        for (; k > 0 && json_int(sorted[k - 1], "p", 0) > json_int(it, "p", 0); k--) sorted[k] = sorted[k - 1];
+        int key = cJSON_GetObjectItem(it, "top") ? -1 : json_int(it, "p", 0);
+        for (; k > 0 && !cJSON_GetObjectItem(sorted[k - 1], "top") && json_int(sorted[k - 1], "p", 0) > key; k--)
+            sorted[k] = sorted[k - 1];
         sorted[k] = it;
     }
     for (int si = 0; si < cnt; si++) {
@@ -1062,6 +1089,9 @@ static void bt_draw(const cJSON *items)
         s_bt_kind[i] = kd[0] == 'k' ? 'k' : kd[0] == 'm' ? 'm' : kd[0] == 'h' ? 'h' : 'b';
         bool chg = cJSON_IsTrue(cJSON_GetObjectItem(it, "chg"));
         s_bt_chg[i] = chg;
+        bool est = cJSON_IsTrue(cJSON_GetObjectItem(it, "e"));
+        bool unk = cJSON_IsTrue(cJSON_GetObjectItem(it, "u"));   // percent unknown (charging, never on battery)
+        s_bt_unk[i] = unk;
         lv_color_t col = bt_color(p);
 
         lv_obj_t *row;
@@ -1071,7 +1101,8 @@ static void bt_draw(const cJSON *items)
             row = kit_row(s_bt_list, col, false);
             f = KIT->f1;
             bar_w = kit_inner(s_bt_list, row);
-            name_w = bar_w - 76;   // bolt + "100%" stay clear on the right
+            // bolt + "100%" stay clear on the right; "charging" is wider than the knob row's own "ut" percent ("99%+")
+            name_w = bar_w - (unk && !cJSON_GetObjectItem(it, "ut") ? 104 : est || unk ? 84 : 76);
         } else {
             row = lv_obj_create(s_bt_list);
             lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
@@ -1099,18 +1130,19 @@ static void bt_draw(const cJSON *items)
         lv_obj_align(right, LV_ALIGN_RIGHT_MID, 0, 0);
         if (chg) label(right, &kp_font_14, C_GREEN, LV_SYMBOL_CHARGE);   // charging: bolt + green bar
         lv_obj_t *pc = label(right, f, col, "");
-        lv_label_set_text_fmt(pc, "%d%%", p);
+        if (unk) lv_label_set_text(pc, json_str(it, "ut", "charging"));
+        else lv_label_set_text_fmt(pc, est ? "~%d%%" : "%d%%", p);
         if (KIT) {
             lv_obj_set_flex_align(right, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_set_height(right, lv_font_get_line_height(f));
-            kit_bar(row, bar_w, p, chg ? C_GREEN : col);
+            kit_bar(row, bar_w, unk ? 0 : p, chg ? C_GREEN : col);
             continue;
         }
 
         lv_obj_t *bar = lv_bar_create(row);
         lv_obj_set_size(bar, lv_pct(100), 6);
         lv_bar_set_range(bar, 0, 100);
-        lv_bar_set_value(bar, p, LV_ANIM_OFF);
+        lv_bar_set_value(bar, unk ? 0 : p, LV_ANIM_OFF);
         lv_obj_set_style_bg_color(bar, C_TRACK, LV_PART_MAIN);
         lv_obj_set_style_bg_color(bar, chg ? C_GREEN : col, LV_PART_INDICATOR);
         lv_obj_set_style_radius(bar, 3, LV_PART_MAIN);
@@ -1123,18 +1155,35 @@ static void bt_draw(const cJSON *items)
 }
 
 // The knob's own battery (#18) is one more row, first in the list so the MAX_BT cap never drops it,
-// and only while it runs on the battery: on the cable the cell cannot be measured.
+// On the cable the cell cannot be measured: the row keeps the last known percent with the charging bolt.
 static cJSON *s_bt_host;          // last host list
 static int s_kb_pct = -1;         // knob battery %, -1 = unknown
+static int s_kb_ext_min;          // minutes on the cable (#24)
 static void bt_render(void)
 {
     cJSON *all = cJSON_CreateArray();
-    if (!s_kb_ext && s_kb_pct >= 0) {
+    if (s_kb_pct >= 0 || s_kb_ext) {
         cJSON *k = cJSON_CreateObject();
-        cJSON_AddStringToObject(k, "n", "KnobPilot");
+        // On the cable: how long it has been charging (#24), next to the name. With the starting level unknown the
+        // right side still gives a percent: the least it can be after that long ("12%+").
+        char name[32] = "KnobPilot", t[16] = "";
+        if (s_kb_ext && s_kb_ext_min < 60) snprintf(t, sizeof(t), "%dm", s_kb_ext_min);
+        else if (s_kb_ext && s_kb_ext_min < 100 * 60) snprintf(t, sizeof(t), "%dh %02dm", s_kb_ext_min / 60, s_kb_ext_min % 60);
+        else if (s_kb_ext && s_kb_ext_min < 100 * 1440) snprintf(t, sizeof(t), "%dd %dh", s_kb_ext_min / 1440, s_kb_ext_min / 60 % 24);
+        else if (s_kb_ext) snprintf(t, sizeof(t), "%dd", s_kb_ext_min / 1440);   // at most 7 chars: the row cuts longer
+        if (s_kb_ext) snprintf(name, sizeof(name), "Knob · %s", t);
+        if (s_kb_ext && s_kb_pct < 0) {
+            snprintf(t, sizeof(t), "%d%%+", s_kb_ext_min < CHG_FULL_MIN ? s_kb_ext_min * 100 / CHG_FULL_MIN : 99);
+            cJSON_AddStringToObject(k, "ut", t);
+        }
+        cJSON_AddStringToObject(k, "n", name);
         cJSON_AddStringToObject(k, "s", "Knob");
-        cJSON_AddNumberToObject(k, "p", s_kb_pct);
+        cJSON_AddNumberToObject(k, "p", s_kb_pct >= 0 ? s_kb_pct : 100);
+        if (s_kb_pct < 0) cJSON_AddBoolToObject(k, "u", 1);
+        else if (s_kb_ext) cJSON_AddBoolToObject(k, "e", 1);   // estimate: on the cable the cell is not measured
         cJSON_AddStringToObject(k, "k", "bt");
+        if (s_kb_ext) cJSON_AddBoolToObject(k, "chg", 1);
+        if (s_kb_ext) cJSON_AddBoolToObject(k, "top", 1);
         cJSON_AddItemToArray(all, k);
     }
     // Emptiest host devices first, so the cap drops a full one rather than the one that needs a charger.
@@ -1805,7 +1854,7 @@ static void idle_refresh(void)
         if (s_bt_n) {
             int lo = 0;
             for (int i = 1; i < s_bt_n; i++) if (s_bt_pct[i] < s_bt_pct[lo]) lo = i;
-            lv_label_set_text_fmt(s_idle_big, "%s %s%d%%", s_bt_short[lo], s_bt_chg[lo] ? LV_SYMBOL_CHARGE " " : "", s_bt_pct[lo]);
+            lv_label_set_text_fmt(s_idle_big, "%s %s%s", s_bt_short[lo], s_bt_chg[lo] ? LV_SYMBOL_CHARGE " " : "", bt_pct_str(lo));
             lv_obj_set_style_text_color(s_idle_big, bt_color(s_bt_pct[lo]), 0);
             lv_label_set_text_fmt(s_idle_sub, "%d device%s", s_bt_n, s_bt_n == 1 ? "" : "s");
         } else {
@@ -2016,12 +2065,28 @@ static void idle_gone_cb(lv_anim_t *a)
     lv_obj_set_style_opa(s_idle, LV_OPA_COVER, 0);
 }
 
+static uint32_t s_refr_cur = 16;
+static void refr_pace(void);
+static void refr_pace_restore(void)
+{
+    lv_timer_t *rt = lv_display_get_refr_timer(NULL);
+    if (rt) lv_timer_set_period(rt, 16);
+    s_refr_cur = 16;
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in)) {
+        lv_timer_t *it = lv_indev_get_read_timer(in);
+        if (it) lv_timer_set_period(it, 16);
+    }
+}
+
 static void idle_wake(void)
 {
     lv_display_trigger_activity(NULL);
     if (!s_idle_on) return;
     s_idle_on = false;
     s_backlight_off = false;
+    s_idle_on = false;
+    refr_pace();
+    refr_pace_restore();
     lv_obj_remove_flag(s_idle, LV_OBJ_FLAG_CLICKABLE);   // touches go to the page while it fades
     lv_anim_delete(s_idle, NULL);
     anim_run(s_idle, anim_opa_cb, lv_obj_get_style_opa(s_idle, 0), LV_OPA_TRANSP, 280, lv_anim_path_ease_out,
@@ -2097,15 +2162,64 @@ static bool idle_relight(void)
     s_idle_since = lv_tick_get();
     if (!s_backlight_off) return false;
     s_backlight_off = false;
+    refr_pace();
+    idle_refresh();   // the face was not updated while dark
     bright_ramp(idle_dim_level(), 600);
     return true;
+}
+
+// Battery saver (#20): the idle face only changes once a second and a dark panel not at all, so LVGL
+// renders (and streams a whole 360x360 frame) far less often there. Awake pages keep the full rate.
+static void refr_pace(void)
+{
+    lv_timer_t *rt = lv_display_get_refr_timer(NULL);
+    if (!rt) return;
+    uint32_t want = 16;
+    if (!s_kb_ext && s_idle_on) want = s_backlight_off ? 1000 : 100;
+    // Dark on the battery: nothing to show, so no frames at all until the backlight is back.
+    static bool paused;
+    bool pause = !s_kb_ext && s_idle_on && s_backlight_off;
+    if (pause != paused) {
+        paused = pause;
+        // LVGL restarts its own refresh timer on every invalidation (the idle clock label did, once a second),
+        // so pausing the timer is not enough: switch invalidation off while dark, redraw everything on return.
+        lv_display_enable_invalidation(NULL, !pause);
+        if (pause) {
+            lv_timer_pause(rt);
+        } else {
+            display_panel_sleep(false);
+            lv_timer_resume(rt);
+            lv_obj_invalidate(lv_screen_active());
+        }
+    }
+    if (s_refr_cur != want) { s_refr_cur = want; lv_timer_set_period(rt, want); }
+    // Touch is polled over I2C by an LVGL timer (60/s by default): 10/s is plenty to catch a wake-up tap.
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in)) {
+        lv_timer_t *it = lv_indev_get_read_timer(in);
+        if (it) lv_timer_set_period(it, (s_idle_on && !s_kb_ext) ? 100 : 16);
+    }
+    static int dark = -1;   // tell the host: it can send its once-a-second numbers less often (#20)
+    int d = s_idle_on && s_backlight_off;
+    if (d != dark) { dark = d; proto_sendf("dark", "\"on\":%d", d); touch_lowpower(d && !s_kb_ext); }
+}
+
+void ui_power_info(ui_power_info_t *o)   // plain reads for the power sampler (#20), no LVGL lock needed
+{
+    o->screen = s_idle_on ? (s_backlight_off ? "dark" : "dim") : (s_game_on ? "game" : "lit");
+    o->page = PAGES[s_page].name;
+    o->backlight = s_backlight_off ? 0 : display_get_brightness();
+    o->refresh_ms = (int)s_refr_cur;
 }
 
 static void idle_timer_cb(lv_timer_t *t)
 {
     static uint32_t last_orbit;
+    if (cn_active()) return;   // the wake ring dims itself and gives up after a minute (#29)
+    refr_pace();
     if (s_idle_on) {
-        idle_refresh();
+        if (!s_backlight_off || s_kb_ext) idle_refresh();   // dark on the battery: nothing is drawn, nothing to update (#20)
+        // Once the fade-out is over the panel itself sleeps too (#22).
+        if (!s_kb_ext && s_backlight_off && !lv_anim_get(&s_bright_key, anim_bright_cb)) display_panel_sleep(true);
         uint32_t now = lv_tick_get();
         if (now - last_orbit >= ORBIT_STEP_MS) {
             last_orbit = now;
@@ -2120,7 +2234,9 @@ static void idle_timer_cb(lv_timer_t *t)
         }
         return;
     }
-    if (s_idle_ms && lv_display_get_inactive_time(NULL) > s_idle_ms) idle_show();
+    uint32_t idle_ms = s_idle_ms;
+    if (!s_kb_ext && (!idle_ms || idle_ms > BAT_IDLE_MS)) idle_ms = BAT_IDLE_MS;   // #20
+    if (idle_ms && lv_display_get_inactive_time(NULL) > idle_ms) idle_show();
 }
 
 static void build_idle(void)
@@ -2561,7 +2677,12 @@ static void style_applied_strip(void)
     toast_show_ms(t, ST->blurb, C_ACCENT, 2000);
 }
 
-static void style_restart_cb(lv_timer_t *t) { esp_restart(); }
+static void style_restart_cb(lv_timer_t *t)
+{
+    wifi_link_kick();   // close the host socket cleanly so the daemon reconnects at once, not after its silence timeout
+    vTaskDelay(pdMS_TO_TICKS(80));
+    esp_restart();
+}
 
 static void style_apply(int i)
 {
@@ -3601,7 +3722,7 @@ static void link_timer_cb(lv_timer_t *t)
     menu_refresh();                                    // live lines and badges
     lv_obj_set_style_bg_color(s_link_dot, alive ? C_GREEN : C_RED, 0);
     if (s_offline) {   // not in the first seconds after boot: the host simply has not spoken yet
-        if (alive || ++ticks < 6) lv_obj_add_flag(s_offline, LV_OBJ_FLAG_HIDDEN);
+        if (alive || ++ticks < 6 || s_cn_skipped) lv_obj_add_flag(s_offline, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_remove_flag(s_offline, LV_OBJ_FLAG_HIDDEN);
         if (alive) ticks = 6;
     }
@@ -3914,6 +4035,8 @@ static void theme_hint_cb(lv_timer_t *t)
 // Boot animation is gone: the home page fades in under it.
 static void boot_done(void) { lv_obj_set_style_opa(s_tv, 0, 0); anim_run(s_tv, anim_opa_cb, 0, 255, 300, lv_anim_path_ease_out, NULL); }
 
+#include "connect.inc"
+
 static void backlight_on_cb(lv_timer_t *t) { display_backlight_on(); }
 
 void ui_init(lv_display_t *disp)
@@ -3951,6 +4074,7 @@ void ui_init(lv_display_t *disp)
     build_toast();
     build_overlay();
     build_preview();
+    build_connect(pages[PG_HOME]);
     s_fade = lv_obj_create(lv_layer_sys());   // black dip for theme changes, above everything
     lv_obj_remove_style_all(s_fade);
     lv_obj_set_size(s_fade, LCD_H_RES, LCD_V_RES);
@@ -3969,6 +4093,9 @@ void ui_init(lv_display_t *disp)
     if (style_restarted()) {   // just switched style: no boot animation, a short "applied" strip instead
         boot_done();
         style_applied_strip();
+    } else if (esp_reset_reason() == ESP_RST_DEEPSLEEP) {   // a wake: straight to the link (#29)
+        s_cn_woke = true;
+        cn_open(true);
     } else {
         boot_anim_start(-1, boot_done);
     }
@@ -4001,6 +4128,10 @@ void ui_on_knob(int steps)
     }
     lv_display_trigger_activity(NULL);
     game_relight();
+    if (steps && cn_knob()) {
+        lvgl_port_unlock();
+        return;
+    }
     if (!steps) {   // debug "wake only": must not touch the volume or brightness
         lvgl_port_unlock();
         return;
@@ -4062,7 +4193,11 @@ void ui_on_knob(int steps)
 // ---------- input: host messages ----------
 static void on_state(const cJSON *m)
 {
-    if (json_has(m, "vol") && esp_timer_get_time() > s_vol_local_until) s_vol = json_int(m, "vol", s_vol);
+    if (json_has(m, "vol") && esp_timer_get_time() > s_vol_local_until) {
+        s_vol = json_int(m, "vol", s_vol);
+        s_vol_known = true;
+        cn_data();
+    }
     if (json_has(m, "muted")) s_muted = cJSON_IsTrue(cJSON_GetObjectItem(m, "muted"));
     home_render_volume();
     if (json_has(m, "time")) snprintf(s_time_str, sizeof(s_time_str), "%s", json_str(m, "time", "--:--"));
@@ -4141,6 +4276,7 @@ static void on_ask(const cJSON *m)
     a->timeout_s = json_int(m, "timeout", 60);
     if (a->timeout_s < 5) a->timeout_s = 5;
     a->deadline_us = esp_timer_get_time() + (int64_t)a->timeout_s * 1000000;
+    cn_close(false);   // an approval cannot wait behind the wake ring
     idle_wake();
     haptic_play(HAPTIC_ALERT);
     display_set_brightness(display_get_brightness() < 40 ? 60 : display_get_brightness());
@@ -4375,6 +4511,13 @@ void ui_on_host_msg(const cJSON *m)
 {
     const char *t = json_str(m, "t", "");
     if (strcmp(t, "hello") == 0) {
+        // May arrive before ui_init: LVGL and its lock do not exist yet, and nothing reads the name then.
+        if (json_has(m, "name")) {
+            bool ready = s_ui_ready;
+            if (ready) lvgl_port_lock(0);
+            snprintf(s_cn_host, sizeof(s_cn_host), "%s", json_str(m, "name", ""));
+            if (ready) lvgl_port_unlock();
+        }
         battery_state_t b = battery_state();
         proto_sendf("hello", "\"fw\":\"%s\",\"bat_mv\":%d,\"pct\":%d,\"ext\":%d,\"page\":\"%s\"",
                     KNOBPILOT_FW_VERSION, b.mv ? b.mv : battery_mv(), b.pct, b.ext, PAGES[s_page].name);
@@ -4394,6 +4537,7 @@ void ui_on_host_msg(const cJSON *m)
     if (strcmp(t, "goto") == 0) {                                                // debug: switch page
         const char *name = json_str(m, "page", "");
         lvgl_port_lock(0);
+        cn_close(false);
         if (s_pv_open) pv_close();
         if (strcmp(name, "audio") != 0) aud_close();
         menu_close(false);
@@ -4429,6 +4573,12 @@ void ui_on_host_msg(const cJSON *m)
     if (strcmp(t, "boot") == 0) {                                                // debug: replay boot animation n
         lvgl_port_lock(0);
         boot_anim_start(json_int(m, "n", -1), NULL);
+        lvgl_port_unlock();
+        return;
+    }
+    if (strcmp(t, "connect") == 0) {                                             // debug: show the wake ring (#29)
+        lvgl_port_lock(0);
+        cn_open(true);
         lvgl_port_unlock();
         return;
     }
@@ -4500,18 +4650,22 @@ void ui_on_host_msg(const cJSON *m)
         s_idle_ms = (uint32_t)json_int(m, "s", 30) * 1000;
         if (json_has(m, "off")) s_off_ms = (uint32_t)json_int(m, "off", 600) * 1000;
     }
-    else if (strcmp(t, "brightness") == 0) display_set_brightness(json_int(m, "v", 80));
+    else if (strcmp(t, "brightness") == 0) {
+        if (s_idle_on && s_backlight_off) s_idle_saved_bright = json_int(m, "v", 80);   // dark stays dark
+        else display_set_brightness(json_int(m, "v", 80));
+    }
     else ESP_LOGD(TAG, "unknown msg %s", t);
     lvgl_port_unlock();
 }
 
 // ---------- power (#18) ----------
-void ui_knob_battery(int pct, bool ext)
+void ui_knob_battery(int pct, bool ext, int ext_min)
 {
     static bool warned_low, warned_crit;
     lvgl_port_lock(0);
     s_kb_pct = pct;
     s_kb_ext = ext;
+    s_kb_ext_min = ext_min;
     if (s_ui_ready) {
         bt_render();
         if (ext) {
@@ -4535,7 +4689,8 @@ void ui_knob_battery(int pct, bool ext)
 void ui_link_event(ui_link_event_t ev)
 {
     lvgl_port_lock(0);
-    if (s_ui_ready && !s_idle_on) {
+    // After a wake the ring has already said it (#29).
+    if (s_ui_ready && !s_idle_on && !s_cn_woke) {
         if (ev == UI_LINK_WIFI) toast_show_ms("Wi-Fi", "Connected to the computer", C_GREEN, 2500);
         else toast_show("Computer lost", "Reconnecting...", C_AMBER);
     }
@@ -4550,4 +4705,22 @@ void ui_battery_empty(void)
         toast_show_ms("Battery empty", "Sleeping. Turn the knob to wake.", C_RED, 10000);
     }
     lvgl_port_unlock();
+}
+
+bool ui_sleep_due(void)
+{
+    lvgl_port_lock(0);
+    bool due = s_ui_ready && !s_kb_ext && s_idle_on && s_backlight_off && !s_ask_count && !s_game_on &&
+               lv_display_get_inactive_time(NULL) > BAT_SLEEP_MS;
+    lvgl_port_unlock();
+    return due;
+}
+
+void ui_sleep(void)
+{
+    lvgl_port_lock(0);
+    lv_anim_delete(&s_bright_key, anim_bright_cb);
+    display_set_brightness(0);
+    display_panel_sleep(true);
+    touch_lowpower(true);
 }

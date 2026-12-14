@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -168,6 +169,13 @@ static bool eq_const(const char *a, const char *b, size_t n)
 }
 
 // ---------- Wi-Fi station ----------
+// The access point of the last successful join, kept through deep sleep (and a restart): the next boot
+// goes straight to it instead of scanning every channel (#29). Garbage after power-on, hence the magic.
+#define AP_MAGIC 0x6b704150u
+static RTC_NOINIT_ATTR struct { uint32_t magic; char ssid[33]; uint8_t bssid[6]; uint8_t channel; } s_last_ap;
+static volatile bool s_fast;      // joining that AP without a scan; a failure falls back to the scan at once
+static bool s_fast_used;          // one try per boot
+
 static void retry_cb(void *arg)
 {
     if (s_conn_task) xTaskNotifyGive(s_conn_task);
@@ -182,12 +190,24 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         ESP_LOGW(TAG, "disconnected, reason %d", (int)e->reason);
         xEventGroupClearBits(s_ev, GOT_IP_BIT);
         // reason 8 = we asked for it (rescan, forget, scan job): the caller reconnects by itself
-        if (s_has_creds && e->reason != WIFI_REASON_ASSOC_LEAVE)
+        if (s_fast && e->reason != WIFI_REASON_ASSOC_LEAVE) {
+            s_fast = false;
+            s_last_ap.magic = 0;   // the AP moved or is gone
+            if (s_conn_task) xTaskNotifyGive(s_conn_task);
+        } else if (s_has_creds && e->reason != WIFI_REASON_ASSOC_LEAVE)
             esp_timer_start_once(s_retry, 5 * 1000 * 1000);   // back off: no hot loop on battery
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *e = data;
         ESP_LOGI(TAG, "up, ip " IPSTR, IP2STR(&e->ip_info.ip));
         s_bad = 0;
+        s_fast = false;
+        wifi_ap_record_t ap;
+        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+            memcpy(s_last_ap.ssid, ap.ssid, sizeof(s_last_ap.ssid));
+            memcpy(s_last_ap.bssid, ap.bssid, sizeof(s_last_ap.bssid));
+            s_last_ap.channel = ap.primary;
+            s_last_ap.magic = AP_MAGIC;
+        }
         xEventGroupSetBits(s_ev, GOT_IP_BIT);
     }
 }
@@ -279,7 +299,15 @@ static void connect_best(void)
     if (!s_has_creds || !s_started) return;
     esp_timer_stop(s_retry);
     esp_wifi_disconnect();
-    wifi_ap_record_t *ap = heap_caps_malloc(MAX_SCAN_RAW * sizeof(*ap), MALLOC_CAP_SPIRAM);
+    int fast = -1;
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (!s_fast_used && s_last_ap.magic == AP_MAGIC && memchr(s_last_ap.ssid, 0, sizeof(s_last_ap.ssid)))
+        for (int i = 0; i < s_nn; i++)
+            if (strcmp(s_nets[i].ssid, s_last_ap.ssid) == 0) fast = i;
+    s_fast_used = true;
+    s_fast = fast >= 0;
+    xSemaphoreGive(s_mx);
+    wifi_ap_record_t *ap = fast < 0 ? heap_caps_malloc(MAX_SCAN_RAW * sizeof(*ap), MALLOC_CAP_SPIRAM) : NULL;
     int na = ap ? scan_raw(ap, MAX_SCAN_RAW) : 0;
     net_t pick;
     xSemaphoreTake(s_mx, portMAX_DELAY);
@@ -291,8 +319,8 @@ static void connect_best(void)
     }
     unsigned all = (1u << s_nn) - 1;
     if ((s_bad & all) == all) s_bad = 0;
-    int best = -1, best_rssi = -1000, first = -1;
-    for (int i = 0; i < s_nn; i++) {
+    int best = fast < s_nn ? fast : -1, best_rssi = -1000, first = -1;
+    for (int i = 0; fast < 0 && i < s_nn; i++) {
         if (s_bad & (1u << i)) continue;
         if (first < 0) first = i;
         for (int j = 0; j < na; j++)
@@ -302,12 +330,13 @@ static void connect_best(void)
             }
     }
     if (best < 0) best = first;
-    s_bad |= 1u << best;
+    if (best < 0) best = 0;
+    if (fast < 0) s_bad |= 1u << best;
     s_cur = best;
     pick = s_nets[best];
     xSemaphoreGive(s_mx);
     free(ap);
-    ESP_LOGI(TAG, "joining \"%s\" (%d seen, %s, pass len %d)", pick.ssid, na, best_rssi > -1000 ? "strongest" : "saved order", (int)strlen(pick.pass));
+    ESP_LOGI(TAG, "joining \"%s\" (%d seen, %s, pass len %d)", pick.ssid, na, fast >= 0 ? "last AP" : best_rssi > -1000 ? "strongest" : "saved order", (int)strlen(pick.pass));
     wifi_config_t wc = { 0 };
     memcpy(wc.sta.ssid, pick.ssid, strnlen(pick.ssid, sizeof(wc.sta.ssid)));   // 32 chars have no terminator
     snprintf((char *)wc.sta.password, sizeof(wc.sta.password), "%s", pick.pass);
@@ -315,6 +344,12 @@ static void connect_best(void)
     wc.sta.pmf_cfg.capable = true;
     wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;   // best AP of that network, not the first one heard
     wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    if (fast >= 0) {
+        wc.sta.scan_method = WIFI_FAST_SCAN;
+        wc.sta.channel = s_last_ap.channel;
+        wc.sta.bssid_set = true;
+        memcpy(wc.sta.bssid, s_last_ap.bssid, sizeof(wc.sta.bssid));
+    }
     esp_wifi_set_config(WIFI_IF_STA, &wc);
     if (esp_wifi_connect() != ESP_OK) esp_timer_start_once(s_retry, 5 * 1000 * 1000);
 }
@@ -450,6 +485,16 @@ void wifi_link_ip(char *out, int len)
     esp_netif_ip_info_t info;
     if (s_started && (xEventGroupGetBits(s_ev) & GOT_IP_BIT) && esp_netif_get_ip_info(s_netif, &info) == ESP_OK)
         snprintf(out, len, IPSTR, IP2STR(&info.ip));
+}
+
+const char *wifi_link_ssid(void)
+{
+    static char out[33];
+    ensure_sync();
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    snprintf(out, sizeof(out), "%.32s", s_nn ? s_nets[s_cur >= 0 && s_cur < s_nn ? s_cur : 0].ssid : "");
+    xSemaphoreGive(s_mx);
+    return out;
 }
 
 void wifi_link_kick(void)
@@ -702,6 +747,8 @@ static void beacon(int udp)
     sendto(udp, msg, n, 0, (struct sockaddr *)&to, sizeof(to));
 }
 
+static bool beacon_wanted(void) { return s_client < 0 && s_has_key && s_has_creds && !proto_usb_alive(); }
+
 static void server_task(void *arg)
 {
     for (;;) {
@@ -720,15 +767,22 @@ static void server_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(5000));
             continue;
         }
+        // Say where we are as soon as we have an address, and a few times quickly after that (#29).
+        int quick = 4;
+        if (beacon_wanted()) beacon(udp);
         while (xEventGroupGetBits(s_ev) & GOT_IP_BIT) {
             fd_set rf;
             FD_ZERO(&rf);
             FD_SET(ls, &rf);
-            struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
+            struct timeval tv = { .tv_sec = quick ? 0 : 2, .tv_usec = quick ? 500000 : 0 };
             int r = select(ls + 1, &rf, NULL, NULL, &tv);
             if (r == 0) {
                 // Nobody linked and the cable is quiet: tell the daemon where we are.
-                if (s_client < 0 && s_has_key && s_has_creds && !proto_usb_alive()) beacon(udp);
+                static int skip;
+                // On the battery every beacon wakes the radio: one in three (6 s) is enough to be found.
+                bool q = quick > 0;
+                if (q) quick--;
+                if (beacon_wanted() && (q || !s_on_battery || ++skip % 3 == 1)) beacon(udp);
                 continue;
             }
             if (r < 0) break;

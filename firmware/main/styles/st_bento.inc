@@ -92,7 +92,7 @@ static void bt_home_render(void)
         lv_obj_set_x(bt_vol_cap, turning ? 98 : 24);
     }
     st_hide(bt_art_tile, turning);
-    st_textf(bt_vol, "%d", s_vol);
+    st_textf(bt_vol, "%s", vol_str());
     st_text(bt_vol_cap, s_muted ? "MUTED" : "VOLUME");
     st_bgcol(bt_vol_tile, s_muted ? C_SURF2 : C_AMBER);
     st_text(bt_time, s_time_str);

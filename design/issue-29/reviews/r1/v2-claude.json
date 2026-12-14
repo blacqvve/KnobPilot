@@ -1,0 +1,131 @@
+{
+ "akis_puani": 3,
+ "gorev_puanlari": [
+  {
+   "gorev": "T1",
+   "puan": 4,
+   "not": "'Waking up', 'Joining Wi-Fi' ve 'Finding computer' başlıkları ortada ve okunaklı; ne yapıldığı bir bakışta anlaşılıyor. İlk karede yalnız pil bilgisi var, bağlanacağı henüz söylenmiyor."
+  },
+  {
+   "gorev": "T2",
+   "puan": 2,
+   "not": "Hiçbir ekranda 'kaçıncı / kaç' göstergesi yok. Aşama numaraları yalnız pano altındaki açıklamalarda yazıyor, cihaz ekranında yok. Noktalar ve dalgalar kalan yolu belli etmiyor."
+  },
+  {
+   "gorev": "T3",
+   "puan": 3,
+   "not": "Kırmızı bilgisayar ve X sorunun tarafını gösteriyor. Çözüm ise ikiye bölünmüş: 8. saniyede 'is it on and awake?', 20. saniyede 'start KnobPilot app'. Daemon kapalıysa kullanıcı doğru yönergeyi geç görüyor. Alttaki yeşil düğme 'bağlı' gibi okunuyor."
+  },
+  {
+   "gorev": "T4",
+   "puan": 4,
+   "not": "'Hold on / volume unchanged' açık. Nedeni (henüz bağlı değil) ve mevcut aşama bu karede kayboluyor."
+  },
+  {
+   "gorev": "T5",
+   "puan": 3,
+   "not": "Normal bağlanma karelerinde 'tap to skip' yok; yalnız çevirince ve hata durumlarında görünüyor. Dokunarak geçilebileceği tahmin edilemiyor."
+  },
+  {
+   "gorev": "T6",
+   "puan": 4,
+   "not": "Yeşil 'Connected' net. 400 ms okumaya yetmeyebilir ve açılan Home görüntülerde yok, ses çevirme anı doğrulanamıyor."
+  }
+ ],
+ "akis_bulgulari": [
+  {
+   "ciddiyet": "önemli",
+   "sorun": "Kaç aşama olduğu ve kaçıncısında olunduğu ekranda görünmüyor. Kullanıcı 'Syncing'in son adım olduğunu bilemez.",
+   "kanit": "Aşama 1, 2 ve 3 karelerinde sayaç ya da üç parçalı gösterge yok. 'Aşama 1/2/3' yalnız ekran dışı açıklamalarda yazıyor.",
+   "oneri": "Başlığın üstüne ya da alt kenara 3 parçalı bir gösterge koyun (Wi-Fi · Computer · Sync): biten dolu, süren yanıp sönen, kalan boş. Yüzde kullanmayın."
+  },
+  {
+   "ciddiyet": "önemli",
+   "sorun": "Yeşil renk iki zıt anlam taşıyor: hata ekranlarında 'düğme tarafı sağlam', akışta 'bağlantı kuruldu'. Hızlı bakışta 'No computer' ekranı yarı bağlı gibi okunur.",
+   "kanit": "'No computer' ve 'Still looking' karelerinde alt düğme simgesi 'Connected' karesindekiyle aynı yeşil.",
+   "oneri": "Yeşili yalnız 'Connected' durumuna ayırın. Hata ekranlarında sağlam tarafı beyaz, sorunlu tarafı kırmızı ya da kehribar gösterin."
+  },
+  {
+   "ciddiyet": "önemli",
+   "sorun": "Beklemeyi atlama yolu normal bağlanma sırasında hiç gösterilmiyor. Kullanıcı ancak yanlışlıkla çevirirse ya da hata oluşursa öğreniyor.",
+   "kanit": "'Waking up', 'Joining Wi-Fi', 'Finding computer' ve 'Syncing' karelerinde 'tap to skip' yok; 'Hold on' karesinde var.",
+   "oneri": "'tap to skip' yazısını yaklaşık 2 sn'den uzun süren her bağlanmada aynı alt konumda gösterin. Böylece hızlı bağlanmada ekran kalabalıklaşmaz."
+  },
+  {
+   "ciddiyet": "önemli",
+   "sorun": "Atlayınca sorunun nedeni ve tarafı kayboluyor. Aynı durum farklı ekranlarda farklı adlarla geçiyor.",
+   "kanit": "'Dokunup geçince' karesinde yalnız 'Offline · retrying' ve 'Waiting for music' var. Önceki ekranlarda 'No computer', 'Wi-Fi not found' ve 'Still looking' deniyordu.",
+   "oneri": "Rozette nedeni aynı sözcüklerle yazın ('No computer · retrying', 'No Wi-Fi · retrying'). Rozete dokununca köprü ekranı geri açılsın. 'Waiting for music' yerine bağlantıya bağlı bir ifade kullanın."
+  }
+ ],
+ "ekranlar": [
+  {
+   "ekran": "v2-akis",
+   "puan": 3,
+   "bulgular": [
+    {
+     "ciddiyet": "önemli",
+     "sorun": "'Hold on' başlığı mevcut aşamanın yerine geçiyor ve neden beklemek gerektiğini söylemiyor. Kullanıcı bağlantının hangi adımda olduğunu yitiriyor.",
+     "kanit": "'Bağlanırken çevirme' karesi: başlık 'Hold on', alt satır 'volume unchanged'; aşama ya da 'not connected' ifadesi yok.",
+     "oneri": "'Not connected yet' / 'volume unchanged' yazıp aşama göstergesini yerinde bırakın. Çevirme durunca kısa süre içinde aşama başlığına dönün."
+    },
+    {
+     "ciddiyet": "küçük",
+     "sorun": "İkincil yazılar koyu zeminde soluk gri ve küçük. Eylem ipucu olan 'tap to skip' kolayca gözden kaçar.",
+     "kanit": "'Hold on' karesinin altındaki yaklaşık 13 px gri 'tap to skip' ve diğer karelerdeki gri alt satırlar.",
+     "oneri": "Alt satırları daha açık bir griye çekin. 'tap to skip' yazısını en az 15 px yapın."
+    },
+    {
+     "ciddiyet": "küçük",
+     "sorun": "Aşama ilerleyişi noktaların varlığı ve parlaklığıyla anlatılıyor; durağan bakışta aşama 2 ile 3 arasındaki fark çok zayıf.",
+     "kanit": "'Finding computer' ve 'Syncing' karelerinde aynı ikişer nokta var; asıl fark bilgisayar simgesinin griden beyaza dönmesi.",
+     "oneri": "Tamamlanan bağlantı parçasını düz çizgiye çevirin, yalnız süren parçada nokta akıtın."
+    },
+    {
+     "ciddiyet": "soru",
+     "sorun": "'Connected' 400 ms sürüyorsa okunamayabilir. Hemen ardından açılan Home'da hazır olduğu ve güncel ses değeri belli mi?",
+     "kanit": "'Hazır (400 ms)' karesi ve açıklaması; Home görüntüsü setde yok.",
+     "oneri": "Home'da güncel ses değerini hemen gösterin ve kısa bir yeşil 'Connected' rozeti 1-2 sn kalsın. Bu süre girdiyi engellemesin."
+    }
+   ]
+  },
+  {
+   "ekran": "v2-sorun",
+   "puan": 3,
+   "bulgular": [
+    {
+     "ciddiyet": "önemli",
+     "sorun": "Bilgisayar yok durumunun iki olası nedeni zamana bölünmüş. Daemon kapalıyken ilk 20 sn yanlış şeye (bilgisayar açık mı) bakılır; sonra da açık olup olmadığı sorusu kaybolur.",
+     "kanit": "8 sn karesi 'is it on and awake?', 20 sn karesi 'start KnobPilot app'.",
+     "oneri": "8. saniyeden itibaren iki denetimi birlikte yazın ('PC on? KnobPilot app running?') ve sonraki karede metni değiştirmeyin."
+    },
+    {
+     "ciddiyet": "önemli",
+     "sorun": "Aynı sorun 20 sn sonra daha hafif görünüyor: renk kırmızıdan kehribara, başlık 'No computer'dan 'Still looking'e dönüyor ve 'retrying' yazısı kalkıyor. Ekran kısılıp animasyon da durunca yeniden deneyip denemediği belirsiz kalıyor.",
+     "kanit": "'Bilgisayar yok (8 sn)' ve '20 sn sonra' karelerinin karşılaştırması; ikincide alt satır yalnız 'tap to skip'.",
+     "oneri": "Başlık 'No computer' ve kırmızı kalsın, alt kenarda 'retrying · tap to skip' korunsun. Yalnız parlaklığı düşürün."
+    },
+    {
+     "ciddiyet": "önemli",
+     "sorun": "'Wi-Fi not found' ekranı ne yapılacağını söylemiyor.",
+     "kanit": "Başlık altında yalnız ağ adı 'Evim-5G' var; 'No computer' ve 'No Wi-Fi saved' ekranlarında ise yönerge bulunuyor.",
+     "oneri": "Alt satırı 'Evim-5G · check router or plug in USB' gibi iki kısa satır yapın."
+    },
+    {
+     "ciddiyet": "önemli",
+     "sorun": "Hata ekranlarında yapılacak iş soluk ikincil metinde kalıyor; göze önce simgeler ve başlık çarpıyor.",
+     "kanit": "'start KnobPilot app', 'is it on and awake?' ve 'plug in the USB cable' yaklaşık 15 px gri.",
+     "oneri": "Hata durumunda yönerge satırını beyaz ve 16-17 px yapın."
+    },
+    {
+     "ciddiyet": "küçük",
+     "sorun": "Kayıtlı ağ yokken bilgisayar adı yerine genel 'computer' etiketi ad gibi duruyor.",
+     "kanit": "'Kayıtlı ağ yok' karesinin üstündeki 'computer' yazısı.",
+     "oneri": "Ad bilinmiyorsa etiketi boş bırakın."
+    }
+   ]
+  }
+ ],
+ "ozet": "En büyük sorun durumun tutarlı okunmaması: kaçıncı aşamada olunduğu görünmüyor, yeşil hata ekranlarında da kullanılıyor ve bilgisayar tarafındaki sorun zamanla metin ve renk değiştiriyor. İlk iş olarak 3 parçalı aşama göstergesi ekleyin, yeşili yalnız 'Connected'a ayırın ve 'No computer' ekranını iki denetimi birlikte yazan tek sabit hata ekranı yapın.",
+ "inceleyici": "claude"
+}

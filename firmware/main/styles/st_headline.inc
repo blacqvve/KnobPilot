@@ -65,7 +65,7 @@ static void hl_home_render(void)
     st_unread(b, sizeof(b));
     st_text(hl_mail, b);
     st_text(hl_time, s_time_str);
-    st_textf(hl_vol, "%d", s_vol);
+    st_textf(hl_vol, "%s", vol_str());
     st_tcol(hl_vol, s_muted ? C_DIM : turning ? C_AMBER : C_TEXT);
     st_text(hl_vol_unit, s_muted ? "MUTED" : "VOL %");
     st_hide(hl_art, turning);

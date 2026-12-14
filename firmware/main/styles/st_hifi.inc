@@ -180,7 +180,8 @@ static void hf_home_render(void)
     st_text(hf_time, s_time_str);
     hf_unread(hf_mail);
     lv_color_t vc = s_muted ? c_gdim() : turning ? C_AMBER : c_gtext();   // muted: dim, not the ghost colour
-    hf_seg_num(hf_seg, s_vol, 3, vc);
+    if (s_vol_known) hf_seg_num(hf_seg, s_vol, 3, vc);
+    else seg_set(hf_seg, " --", vc);
     st_text(hf_cap, s_muted ? "MUTED" : "VOLUME");
     st_tcol(hf_cap, turning ? C_AMBER : c_gtext());
     st_text(hf_state, s_playing ? LV_SYMBOL_PLAY " PLAY" : *s_track ? LV_SYMBOL_PAUSE " PAUSE" : "");

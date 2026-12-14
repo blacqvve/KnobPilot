@@ -77,7 +77,7 @@ also on the Mac), Omarchy OSD on knob volume changes.
 
 Added: per-session usage on the Claude page (Antigravity CLI sessions show their own limit, taken from
 the 429 "Resets in …" lines of `~/.gemini/antigravity-cli/log`), in-game FPS on the System page and its
-idle face (MangoHud CSV in `~/.cache/mangohud-logs`, needs `mangohud %command%` + `autostart_log=1`).
+idle face (MangoHud CSV in `~/.cache/mangohud-logs`, set up by `scripts/setup-mangohud.sh`: no per-game launch option).
 
 ## To do on the Mac
 

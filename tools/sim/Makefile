@@ -2,7 +2,7 @@
 ROOT   := ../..
 FW     := $(ROOT)/firmware
 LVGL   := $(FW)/managed_components/lvgl__lvgl
-IDF    ?= $(HOME)/esp/esp-idf
+IDF    ?= $(firstword $(wildcard $(IDF_PATH) $(HOME)/esp/esp-idf $(HOME)/.local/share/toolchains/esp/esp-idf))
 CJSON  := $(IDF)/components/json/cJSON
 LVOUT  := build
 # make DEMO=1: knobsim-demo, with the page framework's sim-only demo page (#13, newpage.sh)
