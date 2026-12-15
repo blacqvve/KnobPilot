@@ -268,6 +268,9 @@ class Device:
             if found:   # the knob's radio is on Bluetooth
                 conn = self.ble.connect(found[0])
                 knob_id = link.handshake(conn, self.key, bytearray()) if conn else None
+                if knob_id and self.knob_id and knob_id != self.knob_id:   # another knob in range: not ours
+                    log.info("Bluetooth standby: %s is not the knob on the cable (%s)", knob_id, self.knob_id)
+                    knob_id = None
                 if not knob_id or stop.is_set():
                     if conn:
                         conn.close()
@@ -336,7 +339,7 @@ class Device:
             self._ble_fail_until = 0.0
         if not self.bluetooth or not self.ble.available or time.monotonic() < self._ble_fail_until:
             return None
-        return self.ble.latest()
+        return self.ble.latest(prefer=self.knob_id)
 
     def _ble_session(self, device, knob_id: str, ready: Optional[tuple] = None) -> None:
         if ready:
@@ -359,7 +362,7 @@ class Device:
                 return
             knob_id = got
             if buf:
-                conn._rx[:0] = buf   # lines that came right after the handshake
+                conn.unread(bytes(buf))   # lines that came right after the handshake
         self.knob_id = knob_id
         self._refused = 0
         self._attach(conn, "ble", f"ble:{knob_id}")
@@ -375,7 +378,7 @@ class Device:
                 if find_port()[0]:
                     log.info("knob plugged in: leaving Bluetooth for USB")
                     raise OSError("usb")
-                if self.ble.seen_after(t_up + 2.0):   # advertising again: it restarted, our link is dead
+                if self.ble.seen_after(t_up + 2.0, knob_id):   # advertising again: it restarted, our link is dead
                     log.info("knob restarted: reconnecting")
                     raise OSError("restarted")
             if now - state["rx"] > 45:

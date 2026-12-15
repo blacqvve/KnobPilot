@@ -26,6 +26,7 @@ static TaskHandle_t s_task;
 static volatile radio_t s_radio = RADIO_OFF;
 static volatile int s_pause;
 static int64_t s_since;           // the current radio is up (or linked) since
+static int64_t s_retry_at;        // a radio failed to start: no new attempt before this
 static volatile radio_t s_want;   // link_mgr_prefer(): switch to this one at the next turn
 static SemaphoreHandle_t s_mx;    // one radio change at a time (the scan borrows the radio meanwhile)
 
@@ -73,6 +74,7 @@ static void go(radio_t r)
         if (ble_link_on()) s_radio = RADIO_BLE;
     }
     s_since = esp_timer_get_time();
+    if (r != RADIO_OFF && s_radio == RADIO_OFF) s_retry_at = s_since + 10 * 1000 * 1000;   // back off, no hot loop
     ESP_LOGI(TAG, "radio: %s (internal DMA free %u)", link_mgr_radio_name(),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     send_status();
@@ -98,6 +100,7 @@ static void turn(void)
         return;
     }
     if (s_radio == RADIO_OFF) {
+        if (now < s_retry_at) return;
         radio_t f = first();
         if (link_mgr_can(f)) go(f);
         else if (link_mgr_can(other(f))) go(other(f));
@@ -129,7 +132,9 @@ void link_mgr_start(void)
 {
     s_mx = xSemaphoreCreateMutex();
     if (wifi_link_crashed()) return;   // the crash guard: cable only for this boot
-    xTaskCreatePinnedToCoreWithCaps(task, "link_mgr", 4096, NULL, 4, &s_task, 0, MALLOC_CAP_SPIRAM);
+    // Internal-RAM stack: raising a radio reads the PHY calibration from flash (NVS) on this task, and a
+    // flash read with the cache off asserts on a PSRAM stack (seen with Bluetooth as the first radio).
+    xTaskCreatePinnedToCore(task, "link_mgr", 4096, NULL, 4, &s_task, 0);
 }
 
 void link_mgr_poke(void)
@@ -142,9 +147,9 @@ void link_mgr_pause(bool on)
     if (s_mx) xSemaphoreTake(s_mx, portMAX_DELAY);   // not in the middle of go()
     s_pause += on ? 1 : -1;
     if (s_pause < 0) s_pause = 0;
-    if (!on) {
-        if (s_radio == RADIO_BLE && !ble_link_on()) s_radio = RADIO_OFF;   // lent for a scan: raise it again
-        if (s_radio == RADIO_WIFI && !wifi_link_is_up()) s_radio = RADIO_OFF;
+    if (!on && !s_pause) {   // lent for a scan: raise the same radio again, not the order's first
+        if (s_radio == RADIO_BLE && !ble_link_on()) { s_radio = RADIO_OFF; s_want = RADIO_BLE; }
+        if (s_radio == RADIO_WIFI && !wifi_link_is_up()) { s_radio = RADIO_OFF; s_want = RADIO_WIFI; }
     }
     if (s_mx) xSemaphoreGive(s_mx);
     if (!on) link_mgr_poke();

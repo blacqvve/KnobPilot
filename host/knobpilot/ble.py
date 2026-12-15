@@ -114,6 +114,12 @@ class BleConn:
         with self._cv:
             return bool(self._rx) or self._closed
 
+    def unread(self, data: bytes) -> None:
+        """Puts bytes back in front (what the handshake read past its last line)."""
+        with self._cv:
+            self._rx[:0] = data
+            self._cv.notify_all()
+
     def recv(self, n: int) -> bytes:
         deadline = None if self._timeout is None else time.monotonic() + self._timeout
         with self._cv:
@@ -221,18 +227,24 @@ class BleLink:
                     warned = True
                 await asyncio.sleep(10)
 
-    def latest(self, max_age: float = 6.0) -> Optional[tuple[Any, str]]:
-        """The knob heard most recently, if within max_age: (device, knob id)."""
+    def latest(self, max_age: float = 6.0, prefer: Optional[str] = None) -> Optional[tuple[Any, str]]:
+        """A knob heard within max_age: (device, knob id). `prefer` (the knob we were linked to) wins when it
+        is there, so another knob in range does not take its place."""
         now = time.monotonic()
         with self._lock:
-            best = max(self._seen.items(), key=lambda kv: kv[1][1], default=None)
-        if best and now - best[1][1] < max_age:
-            return best[1][0], best[0]
-        return None
+            fresh = {k: v for k, v in self._seen.items() if now - v[1] < max_age}
+        if prefer and prefer in fresh:
+            return fresh[prefer][0], prefer
+        best = max(fresh.items(), key=lambda kv: kv[1][1], default=None)
+        return (best[1][0], best[0]) if best else None
 
-    def seen_after(self, t: float) -> bool:
-        """The knob advertised after monotonic time t: it has no host, so it is not talking to us."""
+    def seen_after(self, t: float, knob_id: Optional[str] = None) -> bool:
+        """That knob (any, without an id) advertised after monotonic time t: it has no host, so it is not
+        talking to us."""
         with self._lock:
+            if knob_id is not None:
+                v = self._seen.get(knob_id)
+                return bool(v and v[1] > t)
             return any(seen > t for _, seen in self._seen.values())
 
     def forget(self, knob_id: str) -> None:
@@ -242,9 +254,11 @@ class BleLink:
     def connect(self, device: Any, timeout: float = 12.0) -> Optional[BleConn]:
         if not self._loop:
             return None
+        fut = asyncio.run_coroutine_threadsafe(self._connect(device), self._loop)
         try:
-            return asyncio.run_coroutine_threadsafe(self._connect(device), self._loop).result(timeout + 3)
+            return fut.result(timeout + 3)
         except Exception as e:
+            fut.cancel()   # a late connect must not leave a connection nobody owns
             log.debug("connect failed: %s", e)
             return None
 
@@ -253,10 +267,13 @@ class BleLink:
         conn: Optional[BleConn] = None
         client = BleakClient(device, disconnected_callback=lambda c: conn and conn._on_disconnect(c), timeout=10.0)
         conn = BleConn(self._loop, client)
-        await client.connect()
         try:
+            await client.connect()
             await client.start_notify(TX_UUID, conn._on_notify)   # the knob sends its challenge now
-        except Exception:
-            await client.disconnect()
+        except BaseException:   # also a cancel after the caller gave up
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
             raise
         return conn

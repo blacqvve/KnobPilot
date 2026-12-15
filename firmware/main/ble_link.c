@@ -14,6 +14,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "host/ble_hs.h"
@@ -46,6 +47,8 @@ static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_tx_handle;
 static uint8_t s_addr_type;
 static char s_nonce[33];
+static volatile bool s_challenged;   // this connection got a fresh challenge; the nonce is good for one answer
+static SemaphoreHandle_t s_bmx;      // the stack's life (start/stop) vs. the rx task and the power task
 static StreamBufferHandle_t s_rx;
 static TaskHandle_t s_rx_task;
 static esp_timer_handle_t s_auth_timer;
@@ -139,9 +142,21 @@ static int chr_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt 
 static void handle_line(char *line, size_t len)
 {
     if (!s_authed) {
+        // Only an answer to this connection's own challenge counts: a recorded answer from an earlier
+        // connection (the link is not encrypted) must not get in. Bytes before the challenge are dropped.
+        xSemaphoreTake(s_bmx, portMAX_DELAY);
+        bool live = s_on && s_conn != BLE_HS_CONN_HANDLE_NONE;
+        if (!live || !s_challenged) {
+            xSemaphoreGive(s_bmx);
+            return;
+        }
         char ok[128];
         line[len] = 0;
-        if (link_verify(s_nonce, line, ok, sizeof(ok)) < 0 || !send_raw(ok, strlen(ok)) || !send_raw("\n", 1)) {
+        int who = link_verify(s_nonce, line, ok, sizeof(ok));
+        s_challenged = false;                 // one answer per challenge
+        memset(s_nonce, 0, sizeof(s_nonce));
+        if (who < 0 || !send_raw(ok, strlen(ok)) || !send_raw("\n", 1)) {
+            xSemaphoreGive(s_bmx);
             ESP_LOGW(TAG, "host refused");
             ble_link_kick();
             return;
@@ -150,6 +165,7 @@ static void handle_line(char *line, size_t len)
         s_authed = true;
         proto_set_ble(true);
         ESP_LOGI(TAG, "host linked over Bluetooth (mtu %u)", (unsigned)ble_att_mtu(s_conn));
+        xSemaphoreGive(s_bmx);
         return;
     }
     proto_push_line(line, len, SRC_BLE);
@@ -218,9 +234,11 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
     case BLE_GAP_EVENT_CONNECT:
         if (ev->connect.status != 0) { adv_start(); break; }
         s_authed = false;
+        s_challenged = false;
+        memset(s_nonce, 0, sizeof(s_nonce));
         s_conn = ev->connect.conn_handle;
         if (s_rx_task) xTaskNotifyGive(s_rx_task);
-        xStreamBufferReset(s_rx);
+        esp_timer_stop(s_auth_timer);
         esp_timer_start_once(s_auth_timer, AUTH_TIMEOUT_US + 10 * 1000 * 1000);   // subscribe + handshake
         ESP_LOGI(TAG, "host connected");
         break;
@@ -230,6 +248,8 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
         // Connection gone first: a send in progress (proto.c holds its TX lock meanwhile) stops retrying at
         // once instead of keeping this task waiting for the lock.
         s_conn = BLE_HS_CONN_HANDLE_NONE;
+        s_challenged = false;
+        memset(s_nonce, 0, sizeof(s_nonce));
         if (s_authed) proto_set_ble(false);
         s_authed = false;
         adv_start();
@@ -239,6 +259,7 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
         if (ev->subscribe.attr_handle == s_tx_handle && ev->subscribe.cur_notify && !s_authed) {
             char line[160];
             link_challenge(s_nonce, line, sizeof(line));
+            s_challenged = true;
             esp_timer_stop(s_auth_timer);
             esp_timer_start_once(s_auth_timer, AUTH_TIMEOUT_US);
             if (!send_raw(line, strlen(line)) || !send_raw("\n", 1)) ble_link_kick();
@@ -275,10 +296,13 @@ void ble_link_power(bool on_battery)
 {
     if (s_battery == on_battery) return;
     s_battery = on_battery;
+    if (!s_bmx) return;
+    xSemaphoreTake(s_bmx, portMAX_DELAY);   // not while the stack is being taken down
     if (s_on && s_conn == BLE_HS_CONN_HANDLE_NONE) {
         ble_gap_adv_stop();
         adv_start();
     }
+    xSemaphoreGive(s_bmx);
 }
 
 void ble_link_kick(void)
@@ -291,6 +315,7 @@ void ble_link_start(void)
 {
     if (s_on || s_nomem || !link_paired()) return;
     if (!s_rx) {
+        s_bmx = xSemaphoreCreateMutex();
         s_rx = xStreamBufferCreateWithCaps(RX_BUF_BYTES, 1, MALLOC_CAP_SPIRAM);
         const esp_timer_create_args_t ta = { .callback = auth_timeout, .name = "ble_auth" };
         esp_timer_create(&ta, &s_auth_timer);
@@ -328,13 +353,17 @@ void ble_link_stop(void)
     if (!s_on) return;
     ble_link_kick();
     for (int i = 0; i < 50 && s_conn != BLE_HS_CONN_HANDLE_NONE; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    xSemaphoreTake(s_bmx, portMAX_DELAY);   // the rx task is not in the middle of a handshake reply
+    esp_timer_stop(s_auth_timer);
     if (s_authed) proto_set_ble(false);
     s_authed = false;
+    s_challenged = false;
     s_conn = BLE_HS_CONN_HANDLE_NONE;
     s_on = false;
     ble_gap_adv_stop();
     nimble_port_stop();
     nimble_port_deinit();
+    xSemaphoreGive(s_bmx);
     ESP_LOGI(TAG, "stopped (internal DMA free %u)",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
 }

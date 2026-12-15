@@ -125,7 +125,7 @@ def test_device_picks_bluetooth_and_exchanges_lines(loop, monkeypatch):
     dev = device_mod.Device(on_message=got.append, on_connect=connected.set, wifi=False, bluetooth=True)
     dev._key = key
     monkeypatch.setattr(device_mod, "find_port", lambda: (None, None))
-    monkeypatch.setattr(dev.ble, "latest", lambda max_age=6.0: ("dev", "kp-ble"))
+    monkeypatch.setattr(dev.ble, "latest", lambda max_age=6.0, prefer=None: ("dev", "kp-ble"))
     monkeypatch.setattr(dev.ble, "available", True)
     monkeypatch.setattr(dev.ble, "connect", lambda device, timeout=12.0: open_conn(loop, knob))
     threading.Thread(target=dev._run, daemon=True).start()
@@ -186,3 +186,24 @@ def test_link_note_lines():
     assert link_note({"ok": True, "radio": "ble", "sd": 1}) == "Radio now: Bluetooth · TF card: yes"
     assert link_note({"ok": False, "error": "knob not connected"}) == "knob not connected"
     assert link_note({"ok": False, "last": {"radio": "wifi", "sd": 0}}).endswith("(last seen)")
+
+
+def test_second_knob_in_range_does_not_take_over():
+    """Another knob advertising nearby: the linked one is preferred, and its adverts alone mean a restart."""
+    b = ble.BleLink()
+
+    class Adv:
+        def __init__(self, name):
+            self.service_uuids, self.local_name = [ble.SVC_UUID], name
+
+    class Dev:
+        def __init__(self, a):
+            self.address, self.name = a, None
+
+    b._heard(Dev("A"), Adv("KnobPilot kp-mine"))
+    t = time.monotonic()
+    time.sleep(0.01)
+    b._heard(Dev("B"), Adv("KnobPilot kp-other"))
+    assert b.latest()[1] == "kp-other"
+    assert b.latest(prefer="kp-mine")[1] == "kp-mine"
+    assert b.seen_after(t) and not b.seen_after(t, "kp-mine") and b.seen_after(t, "kp-other")

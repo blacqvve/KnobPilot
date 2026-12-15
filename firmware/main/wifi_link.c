@@ -65,6 +65,7 @@ static int s_nkeys;
 typedef struct { char name[32]; char os[8]; } host_meta_t;
 static host_meta_t s_meta[MAX_HOSTS];
 static char s_order[8] = "auto";   // link order (#31): auto (Wi-Fi first) / wifi / ble
+static uint32_t s_gen;             // bumped on every save, in NVS and on the card: the newer copy wins at boot
 #define s_has_key (s_nkeys > 0)
 static char s_id[16];
 static volatile int s_client = -1;     // socket being served (authenticating or linked)
@@ -135,6 +136,7 @@ static void load_settings(void)
     if (nvs_get_blob(h, "meta", s_meta, &ml) != ESP_OK || ml != sizeof(s_meta)) memset(s_meta, 0, sizeof(s_meta));
     size_t ol = sizeof(s_order);
     if (nvs_get_str(h, "order", s_order, &ol) != ESP_OK) snprintf(s_order, sizeof(s_order), "auto");
+    if (nvs_get_u32(h, "gen", &s_gen) != ESP_OK) s_gen = 0;
     ESP_LOGI(TAG, "%d paired computer(s)", s_nkeys);
     nvs_close(h);
     ESP_LOGI(TAG, "%d saved network(s)", s_nn);
@@ -154,6 +156,7 @@ static bool nets_persist(void)
     nvs_erase_key(h, "key");
     nvs_set_blob(h, "meta", s_meta, sizeof(s_meta));
     nvs_set_str(h, "order", s_order);
+    nvs_set_u32(h, "gen", ++s_gen);
     nvs_commit(h);
     nvs_close(h);
     sd_save();
@@ -171,6 +174,9 @@ static void sd_save(void)
     cJSON_AddNumberToObject(r, "v", 1);
     cJSON_AddStringToObject(r, "knob", s_id);
     cJSON_AddStringToObject(r, "order", s_order);
+    cJSON_AddNumberToObject(r, "gen", s_gen);
+    // Proof that this knob wrote it, even with no network or computer in it: its id, sealed.
+    if (store_seal(s_id, strlen(s_id), sealed, sizeof(sealed))) cJSON_AddStringToObject(r, "seal", sealed);
     cJSON *nets = cJSON_AddArrayToObject(r, "nets");
     for (int i = 0; i < s_nn; i++) {
         cJSON *e = cJSON_CreateObject();
@@ -203,6 +209,14 @@ static void sd_load(void)
     host_meta_t *meta = calloc(MAX_HOSTS, sizeof(host_meta_t));
     int nn = 0, nk = 0;
     bool ok = r && nets && keys && meta && cJSON_GetNumberValue(cJSON_GetObjectItem(r, "v")) == 1;
+    char seal[16] = "";
+    int sl = ok ? store_open(cJSON_GetStringValue(cJSON_GetObjectItem(r, "seal")), seal, sizeof(seal) - 1) : -1;
+    if (sl >= 0) seal[sl] = 0;
+    const char *knob = r ? cJSON_GetStringValue(cJSON_GetObjectItem(r, "knob")) : NULL;
+    bool mine = ok && sl > 0 && strcmp(seal, s_id) == 0 && knob && strcmp(knob, s_id) == 0;
+    double gen = mine ? cJSON_GetNumberValue(cJSON_GetObjectItem(r, "gen")) : 0;
+    bool newer = mine && gen >= (double)s_gen;   // changes made while the card was out stay (NVS is newer)
+    ok = newer;
     const cJSON *e;
     const cJSON *jn = ok ? cJSON_GetObjectItem(r, "nets") : NULL, *jh = ok ? cJSON_GetObjectItem(r, "hosts") : NULL;
     cJSON_ArrayForEach(e, jn) {
@@ -227,6 +241,7 @@ static void sd_load(void)
     }
     const char *order = ok ? cJSON_GetStringValue(cJSON_GetObjectItem(r, "order")) : NULL;
     if (ok) {
+        s_gen = (uint32_t)gen;
         memcpy(s_nets, nets, sizeof(net_t) * MAX_NETS);
         s_nn = nn;
         memcpy(s_keys, keys, (size_t)MAX_HOSTS * KEY_LEN);
@@ -238,7 +253,8 @@ static void sd_load(void)
             n += snprintf(who + n, sizeof(who) - n, "%s%s", i ? ", " : "", s_meta[i].name[0] ? s_meta[i].name : "?");
         ESP_LOGI(TAG, "TF card: %d network(s), %d computer(s) [%s], order %s", s_nn, s_nkeys, who, s_order);
     } else if (r) {
-        ESP_LOGW(TAG, "TF card record is not this knob's (or damaged): rewritten from NVS");
+        if (mine && !newer) ESP_LOGW(TAG, "TF card record is older than the flash (%.0f < %u): rewritten", gen, (unsigned)s_gen);
+        else ESP_LOGW(TAG, "TF card record is not this knob's (or damaged): rewritten from NVS");
     }
     free(nets);
     free(keys);
@@ -390,10 +406,16 @@ static bool radio_up(void)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     init_once();
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
-    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));   // our own NVS keys hold the credentials
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_start());
+    // The radio comes and goes with the Bluetooth switch (#31): a failed start must not abort the firmware.
+    esp_err_t e = esp_wifi_init(&cfg);
+    if (e == ESP_OK) e = esp_wifi_set_storage(WIFI_STORAGE_RAM);   // our own NVS keys hold the credentials
+    if (e == ESP_OK) e = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (e == ESP_OK) e = esp_wifi_start();
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "radio start failed: %s", esp_err_to_name(e));
+        radio_down();
+        return false;
+    }
     size_t dma = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     ESP_LOGI(TAG, "started (internal DMA free %u, largest %u)", (unsigned)dma,
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
@@ -607,16 +629,22 @@ static void scan_cold(void)
 {
     if (s_nomem) { send_scan(NULL, 0, "nomem"); return; }
     // The radio is on Bluetooth (#31): both stacks together starve the display, so lend it for the scan.
-    link_mgr_pause(true);   // nobody raises a radio meanwhile
-    bool ble = ble_link_on();
-    if (ble) ble_link_stop();
+    link_mgr_pause(true);   // nobody raises a radio meanwhile (waits for a switch in progress)
+    if (s_started) {        // that switch just raised Wi-Fi: scan it the warm way
+        link_mgr_pause(false);
+        s_scan_req = true;
+        xTaskNotifyGive(s_conn_task);
+        return;
+    }
+    if (ble_link_on()) ble_link_stop();   // link_mgr raises it again on pause(false)
     wifi_ap_record_t *ap = heap_caps_malloc(MAX_SCAN_RAW * sizeof(*ap), MALLOC_CAP_SPIRAM);
-    if (!ap) { send_scan(NULL, 0, "nomem"); return; }
-    if (!radio_up()) { free(ap); send_scan(NULL, 0, "nomem"); link_mgr_pause(false); return; }
-    int n = scan_raw(ap, MAX_SCAN_RAW);
-    send_scan(ap, n, n ? NULL : "scan failed");
+    xSemaphoreTake(s_rmx, portMAX_DELAY);
+    bool up = ap && radio_up();
+    int n = up ? scan_raw(ap, MAX_SCAN_RAW) : 0;
+    if (up) radio_down();
+    xSemaphoreGive(s_rmx);
+    send_scan(ap, n, !up ? "nomem" : n ? NULL : "scan failed");
     free(ap);
-    radio_down();
     link_mgr_pause(false);
 }
 

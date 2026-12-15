@@ -202,8 +202,10 @@ declares it (`knobpilot install-service` builds KnobPilot.app with it). Config `
 **TF card.** The slot is on the S3 (SDMMC 4-bit: CLK 4, CMD 3, D0 5, D1 6, D2 42, D3 2). `/sd/knobpilot/link.json`
 holds the saved networks, the paired computers (name, system) and the order; Wi-Fi passwords and link keys are
 sealed with AES-256-GCM under a per-knob key in NVS (`"enc:" + hex(iv|tag|ciphertext)`), so the card alone gives
-nothing away. Written on every change (a `pair` on the cable, a network saved, the order) next to NVS; at boot a
-record this knob sealed wins over NVS, a foreign or damaged one is rewritten from NVS. No card: NVS only.
+nothing away. Written on every change (a `pair` on the cable, a network saved, the order) next to NVS; at boot the
+card's record wins when this knob sealed it (its id, sealed, is in it) and it is not older than NVS (a save
+counter in both: changes made while the card was out stay); a foreign, older or damaged one is rewritten from
+NVS. No card: NVS only. The handshake nonce is new for every Bluetooth connection and good for one answer.
 
 ## KnobOS port (append-only)
 

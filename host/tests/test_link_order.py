@@ -65,3 +65,8 @@ def test_host_order_applies_when_not_linked(linktest):
 def test_scan_borrows_the_radio_and_gives_it_back(linktest):
     out = radios(linktest, "creds 1\npaired 1\norder ble\nstart\npause 1\nwait 30\npause 0\n")
     assert out[-3:] == ["ble", "ble", "ble"]   # paused: no switch; afterwards Bluetooth again
+
+
+def test_scan_gives_back_the_same_radio_not_the_first(linktest):
+    # order auto (Wi-Fi first), on Bluetooth after the Wi-Fi slot; a scan lends the radio and Bluetooth comes back
+    assert radios(linktest, "creds 1\npaired 1\nstart\nwait 31\npause 1\npause 0\n")[-3:] == ["ble", "ble", "ble"]

@@ -192,6 +192,8 @@ class Daemon:
             if self._pages_fut and not self._pages_fut.done():
                 self._pages_fut.set_result(m)
         elif t == "pair":
+            if m.get("id"):
+                self.device.knob_id = str(m["id"])   # the knob on the cable: its Bluetooth standby must be this one
             log.info("knob %s paired with this computer (%s computers kept%s)", m.get("id"), m.get("hosts"),
                      ", on its TF card" if m.get("sd") else "")
         elif t == "link":   # which radio the knob runs and in what order it tries them (#31)
@@ -199,7 +201,8 @@ class Daemon:
                 log.info("knob link: radio %s, order %s, TF card %s (DMA free %s)", m.get("radio"), m.get("order"),
                          "yes" if m.get("sd") else "no", m.get("dma"))
             self.knob_link = m
-            if self._link_fut and not self._link_fut.done():
+            want = getattr(self, "_link_want", None)
+            if self._link_fut and not self._link_fut.done() and (not want or m.get("order") == want):
                 self._link_fut.set_result(m)
         elif t == "hello":
             log.info("knob fw %s over %s, battery %s mV", m.get("fw"), self.device.transport, m.get("bat_mv"))
@@ -801,6 +804,7 @@ class Daemon:
         if order is not None and order not in ("auto", "wifi", "ble"):
             return {"ok": False, "error": "order must be auto, wifi or ble"}
         self._link_fut = self.loop.create_future()
+        self._link_want = order   # a status sent by a radio switch meanwhile may still carry the old order
         self.device.send({"t": "link", **({"order": order} if order else {})})
         try:
             r = await asyncio.wait_for(self._link_fut, timeout=4)
