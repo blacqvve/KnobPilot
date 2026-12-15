@@ -129,8 +129,13 @@ def build_launcher_app() -> str:
             "NSBluetoothAlwaysUsageDescription": "KnobPilot talks to the knob over Bluetooth when it is not on the cable or Wi-Fi.",
         }))
     (stage / "Contents/Resources/build.sha256").write_text(digest)
-    subprocess.run(["codesign", "--force", "--deep", "-s", "-", '-r=designated => identifier "com.knobpilot.daemon"', str(stage)],
-                   check=True, capture_output=True)
+    # The helper must carry the app's identity: launchd runs it, so macOS privacy checks (Desktop,
+    # Bluetooth, Accessibility) see its signature. With its own ad-hoc identifier (what --deep gives it)
+    # macOS cannot match the stored grant and asks again on every access.
+    req = '-r=designated => identifier "com.knobpilot.daemon"'
+    subprocess.run(["codesign", "--force", "-s", "-", "--identifier", "com.knobpilot.daemon", req,
+                    str(stage / "Contents/MacOS/knobpilot-daemon")], check=True, capture_output=True)
+    subprocess.run(["codesign", "--force", "-s", "-", req, str(stage)], check=True, capture_output=True)
     subprocess.run(["osascript", "-e", 'tell application id "com.knobpilot.daemon" to quit'], capture_output=True)
     subprocess.run(["pkill", "-x", "KnobPilot"], capture_output=True)
     shutil.rmtree(APP_PATH, ignore_errors=True)
@@ -227,7 +232,12 @@ def cmd_install_service(args) -> None:
     domain = f"gui/{os.getuid()}"
     subprocess.run(["launchctl", "bootout", f"{domain}/{LAUNCH_LABEL}"], capture_output=True)
     LAUNCH_PLIST.write_bytes(plistlib.dumps(plist))
-    r = subprocess.run(["launchctl", "bootstrap", domain, str(LAUNCH_PLIST)], capture_output=True, text=True)
+    # Right after bootout launchd may still be tearing the old job down and answers "5: Input/output error".
+    for _ in range(10):
+        r = subprocess.run(["launchctl", "bootstrap", domain, str(LAUNCH_PLIST)], capture_output=True, text=True)
+        if r.returncode == 0:
+            break
+        time.sleep(0.5)
     if r.returncode != 0:
         print("launchctl bootstrap failed:", r.stderr.strip())
         return
