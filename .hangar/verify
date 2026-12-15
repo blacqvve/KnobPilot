@@ -1,6 +1,36 @@
 # hangar-finish (#41) bunları push'tan önce depo kökünde çalıştırır (satır başına bir komut, her satır ayrı bash; # yorum).
-# Biri kırmızıysa push edilmez, issue açık kalır. Kaynak: Hangar docs/PLAYBOOK.md §6 (#61).
+# Biri kırmızıysa push edilmez, issue açık kalır; ilk kırmızıdan sonrakiler atlanır, o yüzden ucuzdan pahalıya sıralı.
+# Kaynak: Hangar docs/PLAYBOOK.md §3/§6 (#61). Hepsi kartsız/USB'siz koşar; ölçümler 15.12.2026, bu Mac.
+
+# 1) Host daemon: ayrıştırıcı, link, pil, jog, tema, ayar mantığı testleri (~6 sn; jog uinput testi Mac'te skip).
 cd host && .venv/bin/python -m pytest -q -p no:cacheprovider
-# Aşama 2 (yol süzgeci) gelince açılır:
-# [firmware/**] cd firmware && idf=~/esp/idfenv.sh; [ -f "$idf" ] || idf=~/.local/share/toolchains/esp/idfenv.sh; bash "$idf" idf.py build
-# ui-fit kaydı (scripts/ui-fit-gate.sh) commit'lenmemiş değişikliğe bakan bir Stop hook'u; kapanışta her zaman boş geçer, burada değil.
+
+# 2) Masaüstü renderer (tools/sim): gerçek firmware/main/ui*.c + 7 stil + port sayfaları LVGL ile masaüstünde derlenir.
+#    UI kodu derlenmiyorsa burada düşer (artımlı ~5 sn, sıfırdan ~18 sn). Not: depoda olmayan firmware/managed_components
+#    ve firmware/build/config/sdkconfig.h'ye dayanır (bir firmware derlemesi üretir).
+make -s -C tools/sim knobsim
+
+# 3) Render duman testi: 7 stilin tüm sayfaları en kötü verilerle (tools/ui-fit fikstürleri) + HA/Yazıcı/Jog port sayfaları
+#    her stilde (newpage.sh). Çökme, bozuk JSON, esp_restart ya da snap hatası kırmızı. LVGL assert'i sim'de while(1) ile
+#    asılır: 180 sn bekçi knobsim'i öldürür, o da kırmızı olur (hangar-finish'te zaman aşımı yok). Taşma ÖLÇMEZ: ui-fit
+#    incelemesi (ui-fit-reviewer + PNG'lere bakmak) ayrı kalır. 17-38 sn, 269 PNG tools/sim/out/ altında (gitignore).
+( sleep 180; pkill -x knobsim ) >/dev/null 2>&1 & wd=$!; out=$( { for n in 0 1 2 3 4 5 6; do tools/sim/pages.sh $n verify$n worst && tools/sim/pages2.sh $n verify$n worst || exit 1; done; for p in ha printer jog; do w=tools/sim/fixtures/$p-worst.jsonl; [ -f "$w" ] || w=tools/sim/fixtures/$p.jsonl; tools/sim/newpage.sh $p tools/sim/fixtures/$p.jsonl "$w" || exit 1; done; } 2>&1 ); rc=$?; kill $wd 2>/dev/null; [ $rc = 0 ] || { printf '%s\n' "$out" | tail -30; exit 1; }; ! printf '%s\n' "$out" | grep -E 'bad json|esp_restart|snap failed'
+
+# --- Yorumda bekleyenler ---
+# 4) Firmware derlemesi (ESP-IDF, esp32s3), commit'li sdkconfig.defaults'tan, depo dışı build dizininde. Koşulsuz açılmaya değer:
+#    sıfırdan 38 sn, sonraki koşular ~10 sn. Ama 15.12.2026'da bu Mac'te KIRMIZI, kod yüzünden değil ortam yüzünden:
+#    idfenv.sh -> export.sh "tool riscv32-esp-elf-gdb has no installed versions" diye düşüyor (idf.py bulunamıyor, çıkış 127).
+#    Muhtemel düzeltme (denenmedi): ~/esp/esp-idf/install.sh esp32s3. Başka olası neden: ~/.espressif/idf-env.json
+#    ~/esp/esp-idf'i kayıtlı tutuyor, export.sh ise symlink'i ~/.local/share/toolchains/esp/esp-idf'e çözüyor.
+#    PATH elle kurulunca (aynı toolchain) HEAD yeşil derlendi.
+#    Neden depo dışı + SDKCONFIG: firmware/sdkconfig gitignore'da ve bu Mac'teki eski (coredump kapalı) -> main.c'de
+#    esp_core_dump_summary_t hatası. Taze sdkconfig her koşuda defaults'tan üretilir, böylece commit'lenen ayar denenir.
+# cd firmware && idf=~/esp/idfenv.sh; [ -f "$idf" ] || idf=~/.local/share/toolchains/esp/idfenv.sh; B="${TMPDIR:-/tmp}/knobpilot-verify-fw"; rm -f "$B/sdkconfig"; bash "$idf" idf.py -B "$B" -D SDKCONFIG="$B/sdkconfig" build
+#
+# Bilerek eklenmeyenler:
+# - coprocessor/ (ESP32 ikinci MCU, deep sleep): bir kez değişti (#22), her koşu ayrı hedefle sıfırdan derleme ister; değmez.
+# - scripts/ui-fit-gate.sh: commit'lenmemiş diff'e bakan Stop hook'u; kapanışta diff boş, hep geçer. Gerçek kapı ancak
+#   commit'li altın PNG'lerle görüntü farkı olabilir: sim deterministik (iki koşuda 269 PNG bayt bayt aynı) -> ayrı iş.
+# - scripts/ui-fit-snap.sh, flash, factory-restore: kart + daemon ister.
+# - macos/KnobPilotMenu (swift build): test yok, nadiren değişiyor; ileride yol süzgeciyle ([macos/**]) eklenebilir.
+# Aşama 2 (yol süzgeci) gelince: [firmware/**] firmware satırı, [macos/**] swift build.
