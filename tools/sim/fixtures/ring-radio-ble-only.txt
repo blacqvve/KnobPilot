@@ -1,0 +1,11 @@
+# #31: no Wi-Fi saved but paired: Bluetooth only, nothing to switch to
+link 0
+usb 0
+kbat 90 0
+wifi off
+radio ble 0 1
+{"t":"connect"}
+wait 2600
+snap /private/tmp/claude-501/s/514798985311/scratchpad/sim31/6-ble-only.ppm
+wait 61000
+snap /private/tmp/claude-501/s/514798985311/scratchpad/sim31/7-battery-gives-up.ppm

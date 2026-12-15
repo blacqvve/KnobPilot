@@ -1,7 +1,9 @@
 // ---------- wake from deep sleep: the connection ring (#29) ----------
 // A wake is a reboot, so instead of the boot animation a full-screen ring says where the link is:
-// three slices (Wi-Fi, computer, data), filled only from what the knob really knows. It sits outside the
-// display styles. Tap skips to the pages; Home then carries a badge that brings the ring back.
+// three slices (radio, computer, data), filled only from what the knob really knows. It sits outside the
+// display styles. It stays until a computer is there (#31): without one the knob has nothing to do. A tap
+// switches the radio (Wi-Fi <-> Bluetooth) and keeps that choice. Only on the battery does it give up
+// after a minute (so the knob can sleep); Home then carries a badge that brings the ring back.
 #define CN_WAKE_MS     400        // "Waking up" (the Wi-Fi settings are loading meanwhile)
 #define CN_TURN_MS     500        // the turn that woke the knob may go on this long without a remark
 #define CN_NOTE_MS     1200       // "Not ready yet" after a turn
@@ -9,14 +11,14 @@
 #define CN_ERR_MS      8000       // the slice we are stuck on turns red...
 #define CN_ERR_MIN_MS  3000       // ...but never right after it started
 #define CN_DIM_MS      20000      // then the screen dims and the animation stops (battery)
-#define CN_GIVEUP_MS   60000      // then the knob goes its normal idle way (badge on Home)
+#define CN_GIVEUP_MS   60000      // on the battery: then the knob goes its normal idle way (badge on Home)
 #define CN_READY_MS    400
 #define CN_D           344
 #define CN_SPAN        108        // degrees of one slice
 #define CN_DOT         36         // the travelling light
 
 typedef enum { CN_WAKING, CN_WIFI, CN_FIND, CN_SYNC, CN_READY, CN_NOWIFI } cn_stage_t;
-typedef enum { CN_I_NONE, CN_I_POWER, CN_I_WIFI, CN_I_PC, CN_I_USB, CN_I_CHECK, CN_I_TURN } cn_icon_t;
+typedef enum { CN_I_NONE, CN_I_POWER, CN_I_WIFI, CN_I_PC, CN_I_USB, CN_I_CHECK, CN_I_TURN, CN_I_BT } cn_icon_t;
 
 static const int16_t CN_A0[3] = {276, 36, 156};   // slice starts, LVGL angles: top right, bottom, top left
 static lv_obj_t *s_cn, *s_cn_arc[3], *s_cn_icon, *s_cn_title, *s_cn_sub, *s_cn_step, *s_cn_hint;
@@ -37,7 +39,9 @@ static cn_stage_t cn_probe(void)
     if (s_cn_data) return CN_READY;
     if (proto_host_alive()) return CN_SYNC;
     if (proto_usb_plugged()) return CN_FIND;
-    if (!wifi_link_ssid()[0]) return CN_NOWIFI;
+    radio_t r = link_mgr_radio();
+    if (r == RADIO_BLE) return CN_FIND;   // advertising: the computer's Bluetooth has to find us
+    if (!wifi_link_ssid()[0]) return link_mgr_can(RADIO_BLE) ? CN_FIND : CN_NOWIFI;
     const char *w = wifi_link_state();
     return strcmp(w, "up") == 0 || strcmp(w, "linked") == 0 ? CN_FIND : CN_WIFI;
 }
@@ -102,7 +106,8 @@ static void cn_icon(cn_icon_t kind, lv_color_t c)
     } else if (kind == CN_I_CHECK) {
         cn_line(tick, 3, c);
     } else {
-        lv_obj_t *l = label(s_cn_icon, &lv_font_montserrat_48, c, kind == CN_I_USB ? LV_SYMBOL_USB : LV_SYMBOL_REFRESH);
+        lv_obj_t *l = label(s_cn_icon, &lv_font_montserrat_48, c, kind == CN_I_USB ? LV_SYMBOL_USB
+                                                                 : kind == CN_I_BT ? LV_SYMBOL_BLUETOOTH : LV_SYMBOL_REFRESH);
         lv_obj_center(l);
     }
 }
@@ -142,7 +147,7 @@ static void cn_badge_update(void)
     if (!s_cn_badge) return;
     cn_stage_t st = cn_probe();
     cn_set(s_cn_badge_lbl, st == CN_NOWIFI ? "No Wi-Fi saved" : st == CN_WIFI ? "No Wi-Fi · retrying"
-                                                                               : "No computer · retrying");
+                           : link_mgr_radio() == RADIO_BLE ? "Bluetooth · waiting" : "No computer · retrying");
 }
 
 // Without a computer Home's media buttons do nothing: they make room for the badge, in any style.
@@ -232,7 +237,7 @@ static void cn_tick(lv_timer_t *tm)
         cn_close(false);
         return;
     }
-    if (st != CN_READY && t >= CN_GIVEUP_MS) {
+    if (st != CN_READY && t >= CN_GIVEUP_MS && !s_kb_ext) {   // on the cable/charger it never gives up
         display_set_brightness(s_cn_bright ? s_cn_bright : display_get_brightness());
         s_cn_bright = 0;
         cn_close(true);
@@ -243,6 +248,10 @@ static void cn_tick(lv_timer_t *tm)
     bool still = t >= CN_DIM_MS;
     bool note = s_cn_note_t0 && lv_tick_elaps(s_cn_note_t0) < CN_NOTE_MS && st != CN_READY;
     bool usb = proto_usb_plugged();
+    bool ble = !usb && link_mgr_radio() == RADIO_BLE;
+    // The other radio, if it could run: a tap switches to it (#31).
+    radio_t alt = link_mgr_radio() == RADIO_BLE ? RADIO_WIFI : RADIO_BLE;
+    bool can_alt = !usb && st != CN_NOWIFI && link_mgr_can(alt);
     if (still && !s_cn_bright && st != CN_READY && !note) {
         s_cn_bright = display_get_brightness();
         bright_ramp(s_cn_bright / 3 > 10 ? s_cn_bright / 3 : 10, 1000);
@@ -252,7 +261,7 @@ static void cn_tick(lv_timer_t *tm)
     int cur = st == CN_WIFI || st == CN_NOWIFI ? 0 : st == CN_FIND ? 1 : st == CN_SYNC ? 2 : -1;
     for (int i = 0; i < 3; i++) {
         bool done = st == CN_READY || i < cur;
-        if (i == 0 && st == CN_FIND && usb) done = false;   // on the cable Wi-Fi was never tried
+        if (i == 0 && st == CN_FIND && usb) done = false;   // on the cable the radio was never needed
         bool on = i == cur, bad = on && (err || st == CN_NOWIFI), run = on && !bad;
         lv_color_t c = done ? C_GREEN : bad ? C_RED : run ? C_BLUE : C_TRACK;
         lv_obj_set_style_arc_color(s_cn_arc[i], c, LV_PART_MAIN);
@@ -282,11 +291,12 @@ static void cn_tick(lv_timer_t *tm)
         snprintf(sub, sizeof(sub), "%s", wifi_link_ssid());
         break;
     case CN_FIND:
-        icon = usb && !err ? CN_I_USB : CN_I_PC;
+        icon = usb && !err ? CN_I_USB : ble && !err ? CN_I_BT : CN_I_PC;
         col = err ? C_RED : C_BLUE;
         title = err ? "No computer" : "Finding computer";
         if (err) snprintf(sub, sizeof(sub), "PC on? KnobPilot running?");
         else if (usb) snprintf(sub, sizeof(sub), "over USB");
+        else if (ble) snprintf(sub, sizeof(sub), "over Bluetooth");
         else snprintf(sub, sizeof(sub), "on %s", wifi_link_ssid());
         break;
     case CN_SYNC:
@@ -307,7 +317,10 @@ static void cn_tick(lv_timer_t *tm)
         snprintf(sub, sizeof(sub), "plug in the USB cable");
         break;
     }
-    if (st != CN_READY && t >= CN_SKIP_MS) hint = err ? "retrying · tap to skip" : "tap to skip";
+    if (st != CN_READY && t >= CN_SKIP_MS) {
+        if (can_alt) hint = alt == RADIO_BLE ? "tap: use Bluetooth" : "tap: use Wi-Fi";
+        else if (err) hint = "retrying";
+    }
     if (note) {
         icon = CN_I_TURN;
         col = C_AMBER;
@@ -341,9 +354,13 @@ static void cn_tap_cb(lv_event_t *e)
         s_cn_t0 = lv_tick_get() - CN_ERR_MS;
         return;
     }
-    if (lv_tick_elaps(s_cn_t0) < CN_SKIP_MS) return;
+    if (lv_tick_elaps(s_cn_t0) < CN_SKIP_MS || proto_usb_plugged()) return;
+    // Switch the radio and keep that choice (#31); the ring stays: there is still no computer.
+    radio_t alt = link_mgr_radio() == RADIO_BLE ? RADIO_WIFI : RADIO_BLE;
+    if (cn_probe() == CN_NOWIFI || !link_mgr_can(alt)) return;
     haptic_play(HAPTIC_CLICK);
-    cn_close(true);
+    link_mgr_prefer(alt);
+    s_cn_t0 = s_cn_stage_t0 = lv_tick_get() - CN_SKIP_MS;   // fresh error timer, hint stays
 }
 
 // wake: from deep sleep (starts at "Waking up"); otherwise reopened from the badge.
@@ -435,6 +452,10 @@ static void build_connect(lv_obj_t *home)
     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
     lv_obj_align(dot, LV_ALIGN_LEFT_MID, 14, 0);
     s_cn_badge_lbl = label(s_cn_badge, &kp_font_14, C_TEXT, "");
+    lv_obj_set_width(s_cn_badge_lbl, 168);   // right of the dot, 12 px inside the pill's end
+    lv_obj_set_height(s_cn_badge_lbl, lv_font_get_line_height(&kp_font_14));
+    lv_label_set_long_mode(s_cn_badge_lbl, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(s_cn_badge_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(s_cn_badge_lbl, LV_ALIGN_CENTER, 8, 0);
     lv_obj_add_flag(s_cn_badge, LV_OBJ_FLAG_HIDDEN);
     s_cn_timer = lv_timer_create(cn_tick, 500, NULL);

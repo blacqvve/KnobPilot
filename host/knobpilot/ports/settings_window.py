@@ -10,6 +10,7 @@ import threading
 from typing import Any, Callable
 
 from .. import wifi_view
+from ..wifi_view import LINK_ORDERS, link_note
 from . import jog, secrets, settings_logic as sl
 from .ha import TOKEN_NAME
 
@@ -75,6 +76,17 @@ def make(daemon: Any):
             self.y -= 28
             return b
 
+        def popup(self, caption, titles, target, action, w=300):
+            from AppKit import NSPopUpButton
+            self.label(caption, w=120)
+            b = NSPopUpButton.alloc().initWithFrame_pullsDown_(NSMakeRect(145, self.y - 5, w, 26), False)
+            b.addItemsWithTitles_(titles)
+            b.setTarget_(target)
+            b.setAction_(action)
+            self.v.addSubview_(b)
+            self.y -= 30
+            return b
+
         def buttons(self, *items):   # (title, target, action)
             x, out = 20, []
             for title, tgt, act in items:
@@ -128,6 +140,7 @@ def make(daemon: Any):
         def show(self):
             self.refresh()
             self._wifi({})
+            self._link()
             NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
             self.win.makeKeyAndOrderFront_(None)
 
@@ -152,6 +165,10 @@ def make(daemon: Any):
             self.link = p.label("")
             p.y -= 24
             self.ax = p.label("")
+            p.y -= 28
+            # #31: which radio the knob tries first when it is off the cable (kept on the knob)
+            self.linkOrder = p.popup("Knob connects", [t for _, t in LINK_ORDERS], self, "linkOrder:")
+            self.linkNote = p.label("", grey=True)
             p.y -= 26
             p.buttons(("Open Accessibility Settings", self, "openAX:"))
             p.note("Accessibility lets the knob press media keys and move the mouse. Grant it to /Applications/KnobPilot.app.")
@@ -167,6 +184,24 @@ def make(daemon: Any):
                    "there is no setting for them.", 3)
             p.y -= 28
             p.buttons(("Restart daemon", self, "restartDaemon:"))
+
+        @objc.python_method
+        def _link(self, order=None):
+            def work():
+                return asyncio.run_coroutine_threadsafe(daemon._link_cmd(order), daemon.loop).result(timeout=6)
+
+            def done(r):
+                if isinstance(r, tuple):
+                    r = {"ok": False, "error": r[1]}
+                st = r if r.get("ok") else r.get("last") or {}
+                keys = [k for k, _ in LINK_ORDERS]
+                if st.get("order") in keys:
+                    self.linkOrder.selectItemAtIndex_(keys.index(st["order"]))
+                self.linkNote.setStringValue_(link_note(r))
+            bg(work, done)
+
+        def linkOrder_(self, sender):
+            self._link(LINK_ORDERS[sender.indexOfSelectedItem()][0])
 
         def openAX_(self, _):
             NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(AX_PANE))

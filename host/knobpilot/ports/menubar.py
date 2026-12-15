@@ -28,7 +28,7 @@ def link_line(connected: bool, transport: str, bat: Optional[dict]) -> str:
     if not connected:
         s = "Knob: disconnected"
     else:
-        s = "Knob: connected via " + {"usb": "USB", "wifi": "Wi-Fi"}.get(transport or "", transport or "?")
+        s = "Knob: connected via " + {"usb": "USB", "wifi": "Wi-Fi", "ble": "Bluetooth"}.get(transport or "", transport or "?")
     pct = (bat or {}).get("pct")
     if connected and isinstance(pct, (int, float)):
         s += ", battery %d%%" % pct

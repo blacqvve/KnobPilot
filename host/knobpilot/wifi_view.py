@@ -56,3 +56,18 @@ def cached_note(ts: Optional[float], now: Optional[float] = None) -> str:
     if age < 172800:
         return "last seen over USB %d h ago" % (age // 3600)
     return "last seen over USB %d days ago" % (age // 86400)
+
+
+# Link order (#31): the knob runs one radio at a time and tries them in this order off the cable.
+LINK_ORDERS = [("auto", "Automatically (Wi-Fi, then Bluetooth)"), ("wifi", "Wi-Fi first"), ("ble", "Bluetooth first")]
+RADIO_NAMES = {"wifi": "Wi-Fi", "ble": "Bluetooth", "off": "no radio"}
+
+
+def link_note(r: dict) -> str:
+    """One line under the order: which radio runs now, and whether the knob keeps its record on a TF card."""
+    st = r if r.get("ok") else r.get("last")
+    if not st:
+        return r.get("error") or "knob not connected"
+    s = "Radio now: %s" % RADIO_NAMES.get(str(st.get("radio")), st.get("radio") or "?")
+    s += " · TF card: %s" % ("yes" if st.get("sd") else "no (settings kept in the knob's flash)")
+    return s if r.get("ok") else s + " (last seen)"

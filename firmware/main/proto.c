@@ -17,13 +17,15 @@
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 
+#include "ble_link.h"
+#include "link_mgr.h"
 #include "wifi_link.h"
 
 #define RX_LINE_MAX  4096
 #define HOST_TIMEOUT_US (6 * 1000 * 1000)
 
-// Two links carry the same newline-delimited JSON (#18): the USB cable (USB-Serial-JTAG) and an
-// authenticated TCP socket over Wi-Fi (wifi_link.c). Reader tasks hand complete lines to one dispatcher
+// Three links carry the same newline-delimited JSON (#18, #31): the USB cable (USB-Serial-JTAG), an
+// authenticated TCP socket over Wi-Fi (wifi_link.c) and an authenticated BLE connection (ble_link.c). Reader tasks hand complete lines to one dispatcher
 // task, so message handlers always run on the same (big-stack) task whatever the link.
 // The cable wins: while the host talks over USB the TCP client stays linked as a standby (the daemon
 // keeps it warm with pings) but its lines are ignored and nothing is sent to it, so one event never goes
@@ -38,6 +40,7 @@ static QueueHandle_t s_rxq;
 static proto_rx_cb_t s_cb;
 static volatile int64_t s_last_rx_us, s_last_usb_us;
 static volatile int s_tcp_fd = -1;   // authenticated client, -1 = none
+static volatile bool s_ble;          // a BLE host passed the handshake (#31)
 
 static bool recent(int64_t t) { return t && (esp_timer_get_time() - t) < HOST_TIMEOUT_US; }
 bool proto_host_alive(void) { return recent(s_last_rx_us); }
@@ -51,6 +54,7 @@ proto_link_t proto_link(void)
 {
     if (proto_usb_alive()) return LINK_USB;
     if (s_tcp_fd >= 0 && proto_host_alive()) return LINK_WIFI;
+    if (s_ble && proto_host_alive()) return LINK_BLE;
     return LINK_NONE;
 }
 
@@ -59,6 +63,7 @@ const char *proto_link_name(void)
     switch (proto_link()) {
     case LINK_USB: return "usb";
     case LINK_WIFI: return "wifi";
+    case LINK_BLE: return "ble";
     default: return "none";
     }
 }
@@ -67,6 +72,13 @@ void proto_set_tcp(int fd)
 {
     xSemaphoreTake(s_tx_lock, portMAX_DELAY);
     s_tcp_fd = fd;
+    xSemaphoreGive(s_tx_lock);
+}
+
+void proto_set_ble(bool linked)
+{
+    xSemaphoreTake(s_tx_lock, portMAX_DELAY);
+    s_ble = linked;
     xSemaphoreGive(s_tx_lock);
 }
 
@@ -95,6 +107,8 @@ static void tx_raw(const char *buf, size_t len, bool log_line)
             s_tcp_fd = -1;
             shutdown(fd, SHUT_RDWR);   // the reader task notices and cleans up
         }
+    } else if (s_ble && !log_line && !proto_usb_alive()) {
+        if (!ble_link_send(buf, len)) s_ble = false;   // ble_link.c drops the connection itself
     } else {
         // If no host is reading, do not stall callers: drop instead of blocking.
         TickType_t wait = proto_usb_alive() ? pdMS_TO_TICKS(50) : 0;
@@ -178,6 +192,8 @@ static void dispatch_task(void *arg)
         if (t && (strcmp(t, "wifi") == 0 || strcmp(t, "pair") == 0 || strcmp(t, "profile") == 0)) {
             // Credentials, the link key and the settings backup only ever go over the cable.
             if (it.src == SRC_USB) wifi_link_cmd(msg);
+        } else if (t && strcmp(t, "link") == 0) {
+            link_mgr_cmd(msg);   // the link order is no secret: any link may read or set it (#31)
         } else if (s_cb) {
             s_cb(msg);
         }

@@ -22,7 +22,7 @@ from .paths import CONFIG, HOME
 
 log = logging.getLogger("setup")
 
-LOCAL_KEYS = {"knob_host", "wifi", "menubar"}      # about this computer, never shared
+LOCAL_KEYS = {"knob_host", "wifi", "bluetooth", "menubar"}      # about this computer, never shared
 PLATFORM_KEYS = {"notifications"}                  # bundle ids on macOS, app names on Linux
 STATE = HOME / "profile_sync.json"
 PLAT = "darwin" if sys.platform == "darwin" else "linux"

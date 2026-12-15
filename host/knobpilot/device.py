@@ -1,10 +1,13 @@
-"""Link to the knob: newline-delimited JSON over the ESP32-S3 USB-Serial-JTAG port, or over Wi-Fi (#18)."""
+"""Link to the knob: newline-delimited JSON over the ESP32-S3 USB-Serial-JTAG port, over Wi-Fi (#18) or over
+Bluetooth LE (#31)."""
 from __future__ import annotations
 
 import json
 import logging
+import platform
 import select
 import socket
+import sys
 import threading
 import time
 from typing import Callable, Optional
@@ -12,7 +15,7 @@ from typing import Callable, Optional
 import serial
 from serial.tools import list_ports
 
-from . import link
+from . import ble, link
 from .paths import KNOB_IP
 
 log = logging.getLogger("device")
@@ -37,13 +40,14 @@ def find_port() -> tuple[Optional[str], Optional[str]]:
 class Device:
     """Owns the link to the knob, reconnects on loss, and delivers parsed messages to on_message.
 
-    Two transports carry the same JSON lines (#18): the USB cable (serial) and an authenticated TCP
-    socket over Wi-Fi. The cable always wins: while a knob is plugged in we talk over USB (and pair it
-    with this computer's key); without one we connect to the address its UDP beacon announced (or
-    config "knob_host"), and drop the socket as soon as the cable shows up again."""
+    Three transports carry the same JSON lines (#18, #31): the USB cable (serial), an authenticated TCP
+    socket over Wi-Fi and an authenticated BLE connection. The cable always wins: while a knob is plugged
+    in we talk over USB (and pair it with this computer's key); without one we take the radio the knob is
+    on: Bluetooth when it advertises there (it runs one radio at a time), else the address its UDP beacon
+    announced (or config "knob_host"). The cable showing up again drops the wireless link."""
 
     def __init__(self, on_message: Callable[[dict], None], on_connect: Callable[[], None],
-                 wifi: bool = True, knob_host: str = ""):
+                 wifi: bool = True, knob_host: str = "", bluetooth: bool = True):
         self._on_message = on_message
         self._on_connect = on_connect
         self._conn = None                 # serial.Serial or socket.socket
@@ -51,18 +55,22 @@ class Device:
         self._stop = threading.Event()
         self.connected = False
         self.port: Optional[str] = None   # serial device, or "ip:port" over Wi-Fi
-        self.transport: Optional[str] = None   # "usb" / "wifi"
+        self.transport: Optional[str] = None   # "usb" / "wifi" / "ble"
         self.knob_id: Optional[str] = None
         self.wifi = wifi
         self.knob_host = knob_host
         self.beacons = link.BeaconListener()
+        self.bluetooth = bluetooth
+        self.ble = ble.BleLink()
+        self._ble_fail_until = 0.0
         self._key: Optional[bytes] = None
         self._tcp_fail_until = 0.0
         self._usb_hold_until = 0.0        # `knobpilot flash` borrows the serial port until then
         self._wrong_side_cb: Optional[Callable[[str], None]] = None
-        # While on the cable: an authenticated Wi-Fi socket kept warm, so pulling the cable switches over at
-        # once instead of waiting for a beacon and a new handshake. (socket, knob_id, addr) or None.
-        self._standby: Optional[tuple[socket.socket, str, tuple[str, int]]] = None
+        # While on the cable: an authenticated wireless link kept warm (Wi-Fi socket or BLE connection,
+        # whichever radio the knob is on), so pulling the cable switches over at once instead of waiting for
+        # a beacon and a new handshake. (conn, knob_id, addr) or None; addr is ("ble", knob_id) for BLE.
+        self._standby: Optional[tuple] = None
         self.standby_ready = False
 
     def hold_usb(self, seconds: float) -> None:
@@ -78,6 +86,8 @@ class Device:
     def start(self) -> None:
         if self.wifi:
             self.beacons.start()
+        if self.bluetooth:
+            self.ble.start()
         threading.Thread(target=self._run, name="device", daemon=True).start()
 
     def stop(self) -> None:
@@ -96,7 +106,7 @@ class Device:
             if not conn:
                 return False
             try:
-                if isinstance(conn, socket.socket):
+                if isinstance(conn, (socket.socket, ble.BleConn)):
                     conn.sendall(data)
                 else:
                     conn.write(data)
@@ -109,7 +119,7 @@ class Device:
     def _close(self) -> None:
         if self._conn:
             try:
-                if isinstance(self._conn, socket.socket):
+                if isinstance(self._conn, (socket.socket, ble.BleConn)):
                     self._conn.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
@@ -143,10 +153,17 @@ class Device:
                 sb, self._standby = self._standby, None
                 self.standby_ready = False
                 if sb and not self.usb_held and not find_port()[0]:
-                    log.info("cable out: carrying on over the standby Wi-Fi link")
-                    self._tcp_session(sb[2], ready=sb)
+                    log.info("cable out: carrying on over the standby %s link", "Bluetooth" if sb[2][0] == "ble" else "Wi-Fi")
+                    if sb[2][0] == "ble":
+                        self._ble_session(None, sb[1], ready=sb)
+                    else:
+                        self._tcp_session(sb[2], ready=sb)
                 elif sb:
                     self._close_sock(sb[0])
+                continue
+            found = self._ble_target()
+            if found:   # it advertises only while its radio is on Bluetooth: that is where it is now
+                self._ble_session(*found)
                 continue
             addr = self._wifi_target()
             if addr:
@@ -157,7 +174,8 @@ class Device:
                 if self._wrong_side_cb:
                     self._wrong_side_cb(warning)
             last_warning = warning
-            self.beacons.arrived.wait(1.5)
+            self.beacons.arrived.wait(0.75)
+            self.ble.arrived.wait(0.75)
 
     # ---------- USB ----------
     def _serial_session(self, port: str) -> None:
@@ -181,8 +199,9 @@ class Device:
         standby_stop = threading.Event()
         standby = threading.Thread(target=self._standby_run, args=(standby_stop,), name="standby", daemon=True)
         standby.start()
-        # Pair over the cable: the knob only accepts Wi-Fi hosts that prove they hold this key.
-        self.send({"t": "pair", "key": self.key.hex()})
+        # Pair over the cable: the knob only accepts wireless hosts that prove they hold this key. Name and
+        # system say who we are on the knob (and on its TF card, #31).
+        self.send(pair_message(self.key))
         self._on_connect()
 
         def read() -> bytes:
@@ -200,12 +219,18 @@ class Device:
 
     # ---------- Wi-Fi standby while on the cable ----------
     @staticmethod
-    def _close_sock(sock: socket.socket) -> None:
+    def _close_sock(sock) -> None:
         try:
             sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
         sock.close()
+
+    @staticmethod
+    def _readable(conn) -> bool:
+        if isinstance(conn, ble.BleConn):
+            return conn.pending()
+        return bool(select.select([conn], [], [], 0)[0])
 
     def _standby_target(self) -> Optional[tuple[str, int]]:
         if not self.wifi:
@@ -228,17 +253,33 @@ class Device:
             if sb:
                 sock = sb[0]
                 try:
-                    while select.select([sock], [], [], 0)[0]:   # drain; the knob sends nothing while on USB
+                    while self._readable(sock):   # drain; the knob sends nothing while on USB
                         if not sock.recv(4096):
                             raise OSError("closed")
                     sock.sendall(b'{"t":"ping"}\n')
                     wait = 5.0
                     continue
                 except OSError as e:
-                    log.info("Wi-Fi standby lost (%s)", e)
+                    log.info("%s standby lost (%s)", "Bluetooth" if sb[2][0] == "ble" else "Wi-Fi", e)
                     self._standby = None
                     self.standby_ready = False
                     self._close_sock(sock)
+            found = self._ble_target() if not self.usb_held else None
+            if found:   # the knob's radio is on Bluetooth
+                conn = self.ble.connect(found[0])
+                knob_id = link.handshake(conn, self.key, bytearray()) if conn else None
+                if not knob_id or stop.is_set():
+                    if conn:
+                        conn.close()
+                    self._ble_fail_until = time.monotonic() + 10
+                    wait = 5.0
+                    continue
+                conn.settimeout(15)
+                self._standby = (conn, knob_id, ("ble", knob_id))
+                self.standby_ready = True
+                log.info("Bluetooth standby ready (%s): pulling the cable switches over at once", knob_id)
+                wait = 5.0
+                continue
             addr = self._standby_target()
             if not addr or self.usb_held:
                 wait = 5.0
@@ -287,6 +328,71 @@ class Device:
             ser.rts = False
         except (serial.SerialException, OSError) as e:
             log.warning("reset failed: %s", e)
+
+    # ---------- Bluetooth (#31) ----------
+    def _ble_target(self) -> Optional[tuple]:
+        if self.ble.arrived.is_set():   # it just started advertising: earlier failures do not count
+            self.ble.arrived.clear()
+            self._ble_fail_until = 0.0
+        if not self.bluetooth or not self.ble.available or time.monotonic() < self._ble_fail_until:
+            return None
+        return self.ble.latest()
+
+    def _ble_session(self, device, knob_id: str, ready: Optional[tuple] = None) -> None:
+        if ready:
+            conn = ready[0]
+        else:
+            conn = self.ble.connect(device)
+            if not conn:
+                log.debug("Bluetooth connect to %s failed", knob_id)
+                self._ble_fail_until = time.monotonic() + 3
+                return
+            buf = bytearray()
+            got = link.handshake(conn, self.key, buf)
+            if not got:
+                self._refused = getattr(self, "_refused", 0) + 1
+                if self._refused in (3, 20):
+                    log.warning("knob %s refused the link key over Bluetooth: plug it in with the USB cable once to pair it",
+                                knob_id)
+                conn.close()
+                self._ble_fail_until = time.monotonic() + (4 if self._refused < 10 else 30)
+                return
+            knob_id = got
+            if buf:
+                conn._rx[:0] = buf   # lines that came right after the handshake
+        self.knob_id = knob_id
+        self._refused = 0
+        self._attach(conn, "ble", f"ble:{knob_id}")
+        log.info("connected to %s over Bluetooth", knob_id)
+        self._on_connect()
+        t_up = time.monotonic()
+        state = {"check": t_up, "rx": t_up}
+
+        def read() -> bytes:
+            now = time.monotonic()
+            if now - state["check"] > 1.5:
+                state["check"] = now
+                if find_port()[0]:
+                    log.info("knob plugged in: leaving Bluetooth for USB")
+                    raise OSError("usb")
+                if self.ble.seen_after(t_up + 2.0):   # advertising again: it restarted, our link is dead
+                    log.info("knob restarted: reconnecting")
+                    raise OSError("restarted")
+            if now - state["rx"] > 45:
+                raise OSError("silent")
+            conn.settimeout(0.5)
+            try:
+                data = conn.recv(4096)
+            except socket.timeout:
+                return b""
+            if not data:
+                raise OSError("closed")
+            state["rx"] = now
+            return data
+
+        self._read_loop(read)
+        with self._lock:
+            self._close()
 
     # ---------- Wi-Fi ----------
     def _wifi_target(self) -> Optional[tuple[str, int]]:
@@ -428,3 +534,9 @@ class Device:
                     log.exception("handler failed for %s", msg)
             if len(buf) > 65536:
                 buf = b""
+
+
+def pair_message(key: bytes) -> dict:
+    """The pair line sent on every cable connect: key, and who this computer is (#31)."""
+    name = (socket.gethostname() or platform.node() or "computer").split(".")[0][:31]
+    return {"t": "pair", "key": key.hex(), "name": name, "os": "darwin" if sys.platform == "darwin" else "linux"}

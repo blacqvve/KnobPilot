@@ -27,7 +27,10 @@
 #include "mbedtls/md.h"
 #include "nvs.h"
 
+#include "ble_link.h"
+#include "link_mgr.h"
 #include "proto.h"
+#include "store.h"
 
 static const char *TAG = "wifi";
 
@@ -53,10 +56,15 @@ static net_t s_nets[MAX_NETS];
 static int s_nn;
 static int s_cur = -1;                         // network the station is joined to / joining
 static unsigned s_bad;                         // bit i: net i failed since the last successful join
-static bool s_started, s_has_creds, s_on_battery = true, s_inited;
+static bool s_started, s_has_creds, s_on_battery = true, s_inited, s_tasks, s_crashed;
+static SemaphoreHandle_t s_rmx;               // the radio: held while scanning/joining and while taking it down
 static volatile bool s_scan_req;
 static uint8_t s_keys[MAX_HOSTS][KEY_LEN];    // every computer it was plugged into: each one may link over Wi-Fi
 static int s_nkeys;
+// Who each paired computer is (#31), same slots as s_keys: shown on the knob and kept on the TF card.
+typedef struct { char name[32]; char os[8]; } host_meta_t;
+static host_meta_t s_meta[MAX_HOSTS];
+static char s_order[8] = "auto";   // link order (#31): auto (Wi-Fi first) / wifi / ble
 #define s_has_key (s_nkeys > 0)
 static char s_id[16];
 static volatile int s_client = -1;     // socket being served (authenticating or linked)
@@ -71,6 +79,7 @@ static void ensure_sync(void)
 {
     if (!s_ev) s_ev = xEventGroupCreate();
     if (!s_mx) s_mx = xSemaphoreCreateMutex();
+    if (!s_rmx) s_rmx = xSemaphoreCreateMutex();
 }
 
 // ---------- NVS ----------
@@ -122,19 +131,122 @@ static void load_settings(void)
         kl = KEY_LEN;   // older firmware kept one key: it becomes slot 0
         s_nkeys = nvs_get_blob(h, "key", s_keys[0], &kl) == ESP_OK && kl == KEY_LEN ? 1 : 0;
     }
+    size_t ml = sizeof(s_meta);
+    if (nvs_get_blob(h, "meta", s_meta, &ml) != ESP_OK || ml != sizeof(s_meta)) memset(s_meta, 0, sizeof(s_meta));
+    size_t ol = sizeof(s_order);
+    if (nvs_get_str(h, "order", s_order, &ol) != ESP_OK) snprintf(s_order, sizeof(s_order), "auto");
     ESP_LOGI(TAG, "%d paired computer(s)", s_nkeys);
     nvs_close(h);
     ESP_LOGI(TAG, "%d saved network(s)", s_nn);
 }
 
-// Caller holds s_mx. Persists the list; false when NVS is unavailable.
+static void sd_save(void);
+
+// Caller holds s_mx. Persists networks, keys, who the computers are and the link order: NVS always,
+// the TF card too when there is one. False when NVS is unavailable.
 static bool nets_persist(void)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
     nets_save_locked(h);
+    if (s_nkeys) nvs_set_blob(h, "keys", s_keys, (size_t)s_nkeys * KEY_LEN);
+    else nvs_erase_key(h, "keys");
+    nvs_erase_key(h, "key");
+    nvs_set_blob(h, "meta", s_meta, sizeof(s_meta));
+    nvs_set_str(h, "order", s_order);
+    nvs_commit(h);
     nvs_close(h);
+    sd_save();
     return true;
+}
+
+// ---------- TF card record (#31) ----------
+// /sd/knobpilot/link.json: readable names, sealed secrets (store.c). Written on every change, so a
+// computer that plugs in once is on the card at once, no restart and no firmware change.
+static void sd_save(void)
+{
+    if (!store_sd_ok()) return;
+    char sealed[4 + 2 * (12 + 16 + 64) + 1];
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddNumberToObject(r, "v", 1);
+    cJSON_AddStringToObject(r, "knob", s_id);
+    cJSON_AddStringToObject(r, "order", s_order);
+    cJSON *nets = cJSON_AddArrayToObject(r, "nets");
+    for (int i = 0; i < s_nn; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "ssid", s_nets[i].ssid);
+        if (store_seal(s_nets[i].pass, strlen(s_nets[i].pass), sealed, sizeof(sealed)))
+            cJSON_AddStringToObject(e, "pass", sealed);
+        cJSON_AddItemToArray(nets, e);
+    }
+    cJSON *hosts = cJSON_AddArrayToObject(r, "hosts");
+    for (int i = 0; i < s_nkeys; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "name", s_meta[i].name);
+        cJSON_AddStringToObject(e, "os", s_meta[i].os);
+        if (store_seal(s_keys[i], KEY_LEN, sealed, sizeof(sealed))) cJSON_AddStringToObject(e, "key", sealed);
+        cJSON_AddItemToArray(hosts, e);
+    }
+    cJSON_AddStringToObject(r, "note", "Passwords and keys are sealed to this knob; the card alone cannot open them.");
+    store_save(r);
+    cJSON_Delete(r);
+}
+
+// The card wins when it holds a record this knob sealed: it is the copy that travels. A card from another
+// knob (secrets do not open) or without a record gets this knob's NVS data written to it.
+static void sd_load(void)
+{
+    if (!store_sd_ok()) return;
+    cJSON *r = store_load();
+    net_t *nets = calloc(MAX_NETS, sizeof(net_t));
+    uint8_t (*keys)[KEY_LEN] = calloc(MAX_HOSTS, KEY_LEN);
+    host_meta_t *meta = calloc(MAX_HOSTS, sizeof(host_meta_t));
+    int nn = 0, nk = 0;
+    bool ok = r && nets && keys && meta && cJSON_GetNumberValue(cJSON_GetObjectItem(r, "v")) == 1;
+    const cJSON *e;
+    const cJSON *jn = ok ? cJSON_GetObjectItem(r, "nets") : NULL, *jh = ok ? cJSON_GetObjectItem(r, "hosts") : NULL;
+    cJSON_ArrayForEach(e, jn) {
+        const char *ssid = cJSON_GetStringValue(cJSON_GetObjectItem(e, "ssid"));
+        if (nn >= MAX_NETS || !ssid || !ssid[0] || strlen(ssid) > 32) continue;
+        int pl = store_open(cJSON_GetStringValue(cJSON_GetObjectItem(e, "pass")), nets[nn].pass, 63);
+        if (pl < 0) { ok = false; break; }
+        nets[nn].pass[pl] = 0;
+        snprintf(nets[nn].ssid, sizeof(nets[nn].ssid), "%s", ssid);
+        nn++;
+    }
+    if (!ok) jh = NULL;   // a net that did not open: foreign card
+    cJSON_ArrayForEach(e, jh) {
+        if (nk >= MAX_HOSTS) break;
+        if (store_open(cJSON_GetStringValue(cJSON_GetObjectItem(e, "key")), keys[nk], KEY_LEN) != KEY_LEN) {
+            ok = false;
+            break;
+        }
+        snprintf(meta[nk].name, sizeof(meta[nk].name), "%s", cJSON_GetStringValue(cJSON_GetObjectItem(e, "name")) ?: "");
+        snprintf(meta[nk].os, sizeof(meta[nk].os), "%s", cJSON_GetStringValue(cJSON_GetObjectItem(e, "os")) ?: "");
+        nk++;
+    }
+    const char *order = ok ? cJSON_GetStringValue(cJSON_GetObjectItem(r, "order")) : NULL;
+    if (ok) {
+        memcpy(s_nets, nets, sizeof(net_t) * MAX_NETS);
+        s_nn = nn;
+        memcpy(s_keys, keys, (size_t)MAX_HOSTS * KEY_LEN);
+        s_nkeys = nk;
+        memcpy(s_meta, meta, sizeof(host_meta_t) * MAX_HOSTS);
+        if (order && link_order_valid(order)) snprintf(s_order, sizeof(s_order), "%s", order);
+        char who[96] = "";
+        for (int i = 0, n = 0; i < s_nkeys && n < (int)sizeof(who) - 2; i++)
+            n += snprintf(who + n, sizeof(who) - n, "%s%s", i ? ", " : "", s_meta[i].name[0] ? s_meta[i].name : "?");
+        ESP_LOGI(TAG, "TF card: %d network(s), %d computer(s) [%s], order %s", s_nn, s_nkeys, who, s_order);
+    } else if (r) {
+        ESP_LOGW(TAG, "TF card record is not this knob's (or damaged): rewritten from NVS");
+    }
+    free(nets);
+    free(keys);
+    free(meta);
+    cJSON_Delete(r);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    nets_persist();   // NVS follows the card; the card gets NVS when it had nothing usable
+    xSemaphoreGive(s_mx);
 }
 
 // ---------- crypto helpers ----------
@@ -298,14 +410,47 @@ static bool radio_up(void)
 static void wifi_begin(void)
 {
     if (s_nomem || s_started) return;
-    if (!radio_up()) return;
-    s_started = true;
+    xSemaphoreTake(s_rmx, portMAX_DELAY);
+    bool up = radio_up();
+    if (up) s_started = true;
+    xSemaphoreGive(s_rmx);
+    if (!up) return;
     apply_ps();
-    // Stacks in PSRAM: internal RAM is the display's.
-    xTaskCreatePinnedToCoreWithCaps(server_task, "wifi_srv", 4096, NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM);
-    xTaskCreatePinnedToCoreWithCaps(client_task, "wifi_cli", 4096, NULL, 5, &s_cli_task, 0, MALLOC_CAP_SPIRAM);
-    xTaskCreatePinnedToCoreWithCaps(conn_task, "wifi_conn", 4096, NULL, 5, &s_conn_task, 0, MALLOC_CAP_SPIRAM);
+    if (!s_tasks) {   // they outlive a radio switch (#31): they wait for an address / a client again
+        s_tasks = true;
+        // Stacks in PSRAM: internal RAM is the display's.
+        xTaskCreatePinnedToCoreWithCaps(server_task, "wifi_srv", 4096, NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM);
+        xTaskCreatePinnedToCoreWithCaps(client_task, "wifi_cli", 4096, NULL, 5, &s_cli_task, 0, MALLOC_CAP_SPIRAM);
+        xTaskCreatePinnedToCoreWithCaps(conn_task, "wifi_conn", 4096, NULL, 5, &s_conn_task, 0, MALLOC_CAP_SPIRAM);
+    }
     xTaskNotifyGive(s_conn_task);   // STA_START may have fired before the task existed
+}
+
+bool wifi_link_usable(void) { return s_has_creds && !s_nomem && !s_crashed; }
+bool wifi_link_is_up(void) { return s_started; }
+bool wifi_link_linked(void) { return s_started && s_linked; }
+
+void wifi_link_up(void)
+{
+    if (wifi_link_usable()) wifi_begin();
+}
+
+// The radio goes to Bluetooth (#31): drop the host, leave the network, free the driver's RAM.
+void wifi_link_down(void)
+{
+    if (!s_started) return;
+    xSemaphoreTake(s_rmx, portMAX_DELAY);   // not in the middle of a scan or a join
+    s_started = false;
+    esp_timer_stop(s_retry);
+    wifi_link_kick();
+    for (int i = 0; i < 50 && s_client >= 0; i++) vTaskDelay(pdMS_TO_TICKS(20));
+    xEventGroupClearBits(s_ev, GOT_IP_BIT);
+    s_self_leave_us = esp_timer_get_time();
+    esp_wifi_disconnect();
+    radio_down();
+    xSemaphoreGive(s_rmx);
+    ESP_LOGI(TAG, "radio off (internal DMA free %u)",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
 }
 
 // Blocking scan (~2-3 s). Returns the number of records read, 0 on failure.
@@ -461,48 +606,74 @@ static void scan_job(void)
 static void scan_cold(void)
 {
     if (s_nomem) { send_scan(NULL, 0, "nomem"); return; }
+    // The radio is on Bluetooth (#31): both stacks together starve the display, so lend it for the scan.
+    link_mgr_pause(true);   // nobody raises a radio meanwhile
+    bool ble = ble_link_on();
+    if (ble) ble_link_stop();
     wifi_ap_record_t *ap = heap_caps_malloc(MAX_SCAN_RAW * sizeof(*ap), MALLOC_CAP_SPIRAM);
     if (!ap) { send_scan(NULL, 0, "nomem"); return; }
-    if (!radio_up()) { free(ap); send_scan(NULL, 0, "nomem"); return; }
+    if (!radio_up()) { free(ap); send_scan(NULL, 0, "nomem"); link_mgr_pause(false); return; }
     int n = scan_raw(ap, MAX_SCAN_RAW);
     send_scan(ap, n, n ? NULL : "scan failed");
     free(ap);
     radio_down();
+    link_mgr_pause(false);
 }
 
 static void conn_task(void *arg)
 {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        xSemaphoreTake(s_rmx, portMAX_DELAY);
+        if (!s_started) {   // went to Bluetooth meanwhile
+            if (s_scan_req) { s_scan_req = false; send_scan(NULL, 0, "radio off"); }
+            xSemaphoreGive(s_rmx);
+            continue;
+        }
         if (s_scan_req) {
             bool was_up = xEventGroupGetBits(s_ev) & GOT_IP_BIT;
             scan_job();
-            if (was_up && s_has_creds) continue;   // still joined: leave the link alone
+            if (was_up && s_has_creds) { xSemaphoreGive(s_rmx); continue; }   // still joined: leave the link alone
         }
         connect_best();
+        xSemaphoreGive(s_rmx);
     }
 }
 
-void wifi_link_start(void)
+void wifi_link_init(void)
 {
     ensure_sync();
     uint8_t mac[6] = { 0 };
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(s_id, sizeof(s_id), "kp-%02x%02x%02x", mac[3], mac[4], mac[5]);
     load_settings();
-    if (!s_nn) {
-        ESP_LOGI(TAG, "no network stored: USB only");
-        return;
-    }
-    s_has_creds = true;
-    // Same guard as the style fallback: if the last boot crashed, stay on the cable for this one.
+    sd_load();
+    s_has_creds = s_nn > 0;
+    if (!s_nn) ESP_LOGI(TAG, "no network stored");
+    // Same guard as the style fallback: if the last boot crashed, no radio for this one (link_mgr.c).
     esp_reset_reason_t r = esp_reset_reason();
     if (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT) {
-        ESP_LOGW(TAG, "last boot crashed (%d): Wi-Fi off for this boot", (int)r);
-        return;
+        ESP_LOGW(TAG, "last boot crashed (%d): no radio for this boot", (int)r);
+        s_crashed = true;
     }
-    wifi_begin();
 }
+
+bool wifi_link_crashed(void) { return s_crashed; }
+
+const char *wifi_link_order(void) { return s_order; }
+
+void wifi_link_set_order(const char *order)
+{
+    if (!link_order_valid(order) || strcmp(order, s_order) == 0) return;
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    snprintf(s_order, sizeof(s_order), "%s", order);
+    nets_persist();
+    xSemaphoreGive(s_mx);
+    ESP_LOGI(TAG, "link order: %s", s_order);
+}
+
+int wifi_link_hosts(void) { return s_nkeys; }
+const char *wifi_link_host_name(int i) { return i >= 0 && i < s_nkeys ? s_meta[i].name : ""; }
 
 void wifi_link_power(bool on_battery)
 {
@@ -591,23 +762,30 @@ void wifi_link_cmd(const cJSON *m)
     if (strcmp(t, "pair") == 0) {
         uint8_t k[KEY_LEN];
         if (!from_hex(cJSON_GetStringValue(cJSON_GetObjectItem(m, "key")), k, KEY_LEN)) return;
+        // Who it is (#31): shown on the knob, kept on the TF card. Older daemons send neither.
+        host_meta_t who = { 0 };
+        snprintf(who.name, sizeof(who.name), "%s", cJSON_GetStringValue(cJSON_GetObjectItem(m, "name")) ?: "");
+        snprintf(who.os, sizeof(who.os), "%s", cJSON_GetStringValue(cJSON_GetObjectItem(m, "os")) ?: "");
         // The daemon sends it on every cable connect. Move it to slot 0; a new one pushes out the oldest.
+        xSemaphoreTake(s_mx, portMAX_DELAY);
         int at = s_nkeys < MAX_HOSTS ? s_nkeys : MAX_HOSTS - 1;
         for (int i = 0; i < s_nkeys; i++)
             if (memcmp(k, s_keys[i], KEY_LEN) == 0) { at = i; break; }
-        if (at != 0 || s_nkeys == 0) {
-            bool fresh = at >= s_nkeys || memcmp(k, s_keys[at], KEY_LEN) != 0;
+        bool fresh = at >= s_nkeys || memcmp(k, s_keys[at], KEY_LEN) != 0;
+        if (!who.name[0] && !fresh) who = s_meta[at];
+        bool changed = at != 0 || s_nkeys == 0 || memcmp(&who, &s_meta[0], sizeof(who)) != 0;
+        if (changed) {
             memmove(s_keys[1], s_keys[0], (size_t)at * KEY_LEN);
+            memmove(&s_meta[1], &s_meta[0], (size_t)at * sizeof(host_meta_t));
             memcpy(s_keys[0], k, KEY_LEN);
+            s_meta[0] = who;
             if (fresh && s_nkeys < MAX_HOSTS) s_nkeys++;
-            if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return;
-            nvs_set_blob(h, "keys", s_keys, (size_t)s_nkeys * KEY_LEN);
-            nvs_erase_key(h, "key");
-            nvs_commit(h);
-            nvs_close(h);
-            if (fresh) ESP_LOGI(TAG, "paired with a new computer (%d remembered)", s_nkeys);
+            nets_persist();
+            if (fresh) ESP_LOGI(TAG, "paired with a new computer: %s (%d remembered)", who.name, s_nkeys);
         }
-        proto_sendf("pair", "\"ok\":1,\"id\":\"%s\",\"hosts\":%d", s_id, s_nkeys);
+        xSemaphoreGive(s_mx);
+        if (changed) link_mgr_poke();   // the first key lets Bluetooth start
+        proto_sendf("pair", "\"ok\":1,\"id\":\"%s\",\"hosts\":%d,\"sd\":%d", s_id, s_nkeys, store_sd_ok());
         return;
     }
     if (strcmp(t, "profile") == 0) {
@@ -668,6 +846,7 @@ void wifi_link_cmd(const cJSON *m)
         if (s_started) { esp_timer_stop(s_retry); esp_wifi_disconnect(); }
         wifi_link_kick();
         ESP_LOGI(TAG, "all networks forgotten");
+        link_mgr_poke();
     } else if (forget && forget[0]) {
         bool was_cur = false, found = false;
         xSemaphoreTake(s_mx, portMAX_DELAY);
@@ -710,7 +889,7 @@ void wifi_link_cmd(const cJSON *m)
         if (!ok) return;
         ESP_LOGI(TAG, "network stored: %s (%d saved)", ssid, s_nn);
         if (s_started) xTaskNotifyGive(s_conn_task);
-        else wifi_begin();
+        else link_mgr_poke();   // the radio may be on Bluetooth: link_mgr.c decides
     }
     send_status();
 }
@@ -745,32 +924,45 @@ static void set_timeout(int fd, int opt, int secs)
     setsockopt(fd, SOL_SOCKET, opt, &tv, sizeof(tv));
 }
 
-static bool authenticate(int fd)
+// ---------- handshake (shared with ble_link.c) ----------
+const char *link_knob_id(void) { return s_id; }
+bool link_paired(void) { return s_has_key; }
+
+void link_challenge(char nonce[33], char *line, size_t cap)
 {
     uint8_t rnd[16];
-    char nonce[33], line[256], want[65], mine[65];
     esp_fill_random(rnd, sizeof(rnd));
     to_hex(rnd, sizeof(rnd), nonce);
-    snprintf(line, sizeof(line), "{\"t\":\"auth\",\"v\":1,\"id\":\"%s\",\"n\":\"%s\"}", s_id, nonce);
-    if (!send_line(fd, line) || !recv_line(fd, line, sizeof(line))) return false;
-    cJSON *m = cJSON_Parse(line);
-    if (!m) return false;
+    snprintf(line, cap, "{\"t\":\"auth\",\"v\":1,\"id\":\"%s\",\"n\":\"%s\"}", s_id, nonce);
+}
+
+int link_verify(const char *nonce, const char *reply, char *ok_line, size_t cap)
+{
+    cJSON *m = cJSON_Parse(reply);
+    if (!m) return -1;
     const char *h = cJSON_GetStringValue(cJSON_GetObjectItem(m, "h"));
     const char *hn = cJSON_GetStringValue(cJSON_GetObjectItem(m, "n"));
+    char want[65], mine[65];
     // Any remembered computer may link: find the key whose proof matches.
     int who = -1;
     for (int i = 0; h && hn && strlen(hn) == 32 && i < s_nkeys && who < 0; i++) {
         hmac_hex(s_keys[i], "host:", nonce, want);
         if (eq_const(h, want, 64)) who = i;
     }
-    bool ok = who >= 0;
-    if (ok) {
+    if (who >= 0) {
         hmac_hex(s_keys[who], "knob:", hn, mine);
-        snprintf(line, sizeof(line), "{\"t\":\"auth_ok\",\"h\":\"%s\"}", mine);
-        ok = send_line(fd, line);
+        snprintf(ok_line, cap, "{\"t\":\"auth_ok\",\"h\":\"%s\"}", mine);
     }
     cJSON_Delete(m);
-    return ok;
+    return who;
+}
+
+static bool authenticate(int fd)
+{
+    char nonce[33], line[256], ok[128];
+    link_challenge(nonce, line, sizeof(line));
+    if (!send_line(fd, line) || !recv_line(fd, line, sizeof(line))) return false;
+    return link_verify(nonce, line, ok, sizeof(ok)) >= 0 && send_line(fd, ok);
 }
 
 // Serves one client at a time; the server task hands it over through the task notification value.

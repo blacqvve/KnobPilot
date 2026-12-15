@@ -32,6 +32,7 @@
 #include "hw.h"
 #include "proto.h"
 #include "wifi_link.h"
+#include "link_mgr.h"
 #include "board.h"
 
 static const char *TAG = "ui";
@@ -3735,8 +3736,8 @@ static void link_timer_cb(lv_timer_t *t)
         lv_label_set_text(s_claude_status, "host disconnected");
     }
     // No computer (and no cable): the connection ring says what is being retried, over the idle face too,
-    // and again when the screen comes back on. Skipped (tap, or 60 s without luck) it stays closed until
-    // the computer is back.
+    // and again when the screen comes back on. It stays until the computer is back (#31); only on the battery
+    // does it give up after 60 s (so the knob can sleep), and then stays closed until the computer is back.
     if (!alive && lv_tick_get() > 8000 && !proto_usb_alive() && !cn_active() && !s_cn_skipped &&
         !s_backlight_off && !s_ask_count && !s_game_on) {
         if (s_idle_on) idle_wake();
@@ -4786,8 +4787,8 @@ void ui_link_event(ui_link_event_t ev)
 {
     lvgl_port_lock(0);
     // Computer gone: link_timer_cb opens the connection ring.
-    if (s_ui_ready && !s_idle_on && !s_cn_woke && !cn_active() && ev == UI_LINK_WIFI) {
-        toast_show_ms("Wi-Fi", "Connected to the computer", C_GREEN, 2500);
+    if (s_ui_ready && !s_idle_on && !s_cn_woke && !cn_active() && (ev == UI_LINK_WIFI || ev == UI_LINK_BLE)) {
+        toast_show_ms(ev == UI_LINK_BLE ? "Bluetooth" : "Wi-Fi", "Connected to the computer", C_GREEN, 2500);
     }
     lvgl_port_unlock();
 }

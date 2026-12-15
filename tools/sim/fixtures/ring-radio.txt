@@ -1,0 +1,18 @@
+# #31 connection ring: one radio at a time, a tap switches it, never gives up on the cable.
+link 0
+usb 0
+kbat 90 1
+wifi connecting Panteon-Guest-5G-Office-Floor-3
+radio wifi 1 1
+{"t":"connect"}
+wait 2600
+snap /private/tmp/claude-501/s/514798985311/scratchpad/sim31/1-wifi-joining.ppm
+wait 7000
+snap /private/tmp/claude-501/s/514798985311/scratchpad/sim31/2-wifi-notfound.ppm
+tap 180 180
+wait 600
+snap /private/tmp/claude-501/s/514798985311/scratchpad/sim31/3-ble-finding.ppm
+wait 9000
+snap /private/tmp/claude-501/s/514798985311/scratchpad/sim31/4-ble-nocomputer.ppm
+wait 60000
+snap /private/tmp/claude-501/s/514798985311/scratchpad/sim31/5-cable-still-open.ppm

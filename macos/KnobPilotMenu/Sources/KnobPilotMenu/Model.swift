@@ -52,7 +52,7 @@ final class StatusModel: ObservableObject {
     var linkLine: String {
         guard reachable else { return "Daemon: not running" }
         guard connected else { return "Knob: disconnected" }
-        var s = "Knob: connected via " + (["usb": "USB", "wifi": "Wi-Fi"][transport] ?? (transport.isEmpty ? "?" : transport))
+        var s = "Knob: connected via " + (["usb": "USB", "wifi": "Wi-Fi", "ble": "Bluetooth"][transport] ?? (transport.isEmpty ? "?" : transport))
         if let p = batteryPct, p >= 0 { s += ", battery \(p)%" }
         return s
     }

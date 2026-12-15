@@ -6,6 +6,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
+#include "ble_link.h"
+#include "link_mgr.h"
+#include "store.h"
 #include "driver/rtc_io.h"
 #include "esp_sleep.h"
 #include "esp_pm.h"
@@ -64,6 +67,7 @@ static void power_task(void *arg)
             if (b.ext != last_ext) {
                 ESP_LOGI(TAG, "%s (%d mV)", b.ext ? "external power" : "on battery", b.mv);
                 wifi_link_power(!b.ext);
+                ble_link_power(!b.ext);
                 // Battery saver (#20): 80 MHz between frames and a 60 % backlight cap; frames are rendered
                 // at 240 (display.c holds the lock), and the cable stays at 240.
                 esp_pm_config_t pm = { .max_freq_mhz = 240, .min_freq_mhz = b.ext ? 240 : 80 };
@@ -83,6 +87,7 @@ static void power_task(void *arg)
         }
         // Cable or Wi-Fi: say so when the computer goes away or comes back over the air.
         if (link == LINK_WIFI && last_link != LINK_WIFI) ui_link_event(UI_LINK_WIFI);
+        else if (link == LINK_BLE && last_link != LINK_BLE) ui_link_event(UI_LINK_BLE);
         else if (last_alive && !alive && !proto_usb_alive()) ui_link_event(UI_LINK_LOST);
         last_ext = b.ext;
         last_pct = b.pct;
@@ -100,6 +105,7 @@ static void power_task(void *arg)
             } else {
                 ESP_LOGI(TAG, "idle on battery: deep sleep, turn the knob to wake");
             }
+            ble_link_kick();
             wifi_link_kick();   // close the host socket cleanly: the daemon reconnects at once after the wake
             vTaskDelay(pdMS_TO_TICKS(200));
             ui_sleep();
@@ -157,7 +163,9 @@ void app_main(void)
     // Big stack (ui_knob_battery rebuilds the Battery page rows on this task), in PSRAM: internal RAM
     // feeds the display's DMA bounce buffers and the Wi-Fi driver. This task never touches flash.
     xTaskCreatePinnedToCoreWithCaps(power_task, "power", 8192, NULL, 2, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
-    wifi_link_start();
+    store_init();        // TF card (#31): the link record travels with the knob
+    wifi_link_init();
+    link_mgr_start();    // one radio at a time: Wi-Fi or Bluetooth
     pwr_init();
 
     haptic_play(HAPTIC_CLICK);

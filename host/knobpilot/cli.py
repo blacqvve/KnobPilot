@@ -96,12 +96,6 @@ def build_launcher_app() -> str:
     stamp = APP_PATH / "Contents" / "Resources" / "launcher.sha256"
     if not src.exists() and exe.exists():
         return str(exe)  # release install: the prebuilt, ad-hoc signed launcher is shipped in the zip
-    digest = hashlib.sha256(src.read_bytes()).hexdigest()
-    if exe.exists() and stamp.exists() and stamp.read_text().strip() == digest:
-        return str(exe)
-    (APP_PATH / "Contents" / "MacOS").mkdir(parents=True, exist_ok=True)
-    (APP_PATH / "Contents" / "Resources").mkdir(parents=True, exist_ok=True)
-    subprocess.run(["clang", "-O2", "-o", str(exe), str(src)], check=True)
     info = {
         "CFBundleIdentifier": "com.knobpilot.daemon",
         "CFBundleName": "KnobPilot",
@@ -111,8 +105,17 @@ def build_launcher_app() -> str:
         "CFBundleVersion": "1",
         "LSUIElement": True,
         "LSBackgroundOnly": True,
+        # Direct link over Bluetooth LE (#31): without this macOS kills the daemon when it scans.
+        "NSBluetoothAlwaysUsageDescription": "KnobPilot talks to the knob over Bluetooth when it is not on the cable or Wi-Fi.",
     }
-    (APP_PATH / "Contents" / "Info.plist").write_bytes(plistlib.dumps(info))
+    plist = plistlib.dumps(info)
+    digest = hashlib.sha256(src.read_bytes() + plist).hexdigest()
+    if exe.exists() and stamp.exists() and stamp.read_text().strip() == digest:
+        return str(exe)
+    (APP_PATH / "Contents" / "MacOS").mkdir(parents=True, exist_ok=True)
+    (APP_PATH / "Contents" / "Resources").mkdir(parents=True, exist_ok=True)
+    subprocess.run(["clang", "-O2", "-o", str(exe), str(src)], check=True)
+    (APP_PATH / "Contents" / "Info.plist").write_bytes(plist)
     subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", "com.knobpilot.daemon", str(APP_PATH)],
                    check=True, capture_output=True)
     stamp.write_text(digest)
@@ -325,6 +328,25 @@ def cmd_ha(args) -> None:
         except ha_port.HAError as e:
             print("link:     %s (%s)" % (e.st, e))
             sys.exit(1)
+
+
+def cmd_link(args) -> None:
+    """Which radio the knob tries first off the cable (#31): auto (Wi-Fi, then Bluetooth), wifi or ble.
+    Kept on the knob; works over any link."""
+    from . import wifi_view
+    from .hooks import _request
+
+    r = _request({"op": "link", "order": args.order}, wait_reply=True, timeout=6)
+    if not r:
+        sys.exit("daemon not running")
+    if not r.get("ok") and not r.get("last"):
+        sys.exit(r.get("error", "failed"))
+    st = r if r.get("ok") else r["last"]
+    names = dict(wifi_view.LINK_ORDERS)
+    print(f"order: {names.get(st.get('order'), st.get('order'))}")
+    print(wifi_view.link_note(r))
+    if r.get("ok"):
+        print("linked over: " + {"usb": "USB", "wifi": "Wi-Fi", "ble": "Bluetooth"}.get(r.get("link") or "", "-"))
 
 
 def cmd_wifi(args) -> None:
@@ -583,6 +605,9 @@ def main() -> None:
     w.add_argument("action", nargs="?", choices=["status", "list", "scan", "set", "forget", "off"], default="status")
     w.add_argument("ssid", nargs="?", help="network name for `set` / `forget` (prompted if missing; password is always prompted)")
     w.set_defaults(fn=cmd_wifi)
+    lk = sub.add_parser("link", help="knob radio order off the cable: auto (Wi-Fi, then Bluetooth), wifi, ble")
+    lk.add_argument("order", nargs="?", choices=["auto", "wifi", "ble"], help="set it; without: show it")
+    lk.set_defaults(fn=cmd_link)
     b = sub.add_parser("battery", help="battery history: knob + device drain rates, where the knob's cell goes")
     b.add_argument("--days", type=float, default=7)
     b.add_argument("--json", action="store_true")

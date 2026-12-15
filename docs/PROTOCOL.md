@@ -1,6 +1,6 @@
 # KnobPilot wire protocol
 
-Transport: ESP32-S3 USB-Serial-JTAG (`303A:1001`, macOS `/dev/cu.usbmodem*`), or TCP over Wi-Fi (see **Wi-Fi link** below). One JSON object per line (`\n`), the same messages on both.
+Transport: ESP32-S3 USB-Serial-JTAG (`303A:1001`, macOS `/dev/cu.usbmodem*`), TCP over Wi-Fi (see **Wi-Fi link** below) or Bluetooth LE (see **Direct link (BLE)**). One JSON object per line (`\n`), the same messages on all three.
 Lines that do not start with `{` (ROM boot text) are ignored by the host. Firmware `ESP_LOG` output is wrapped as `{"t":"log","m":"..."}`.
 
 ## Host → knob
@@ -10,8 +10,9 @@ Lines that do not start with `{` (ROM boot text) are ignored by the host. Firmwa
 | `pages` | `off`? (page names) | which pages the knob shows: `off` replaces the switched-off set (kept in NVS; `home` cannot be switched off; a switched-off page leaves the swipe row, the menu and `goto`). The knob answers `pages` with `items: [[name, title, 0\|1], …]` |
 | `hello` | `name`? | knob replies `hello` (and `theme_mode`); `name` is the computer's host name, shown while it syncs after a wake |
 | `connect` | | debug: show the wake-from-sleep connection ring (below) |
+| `link` | `order`? auto/wifi/ble | Any link. The radio order off the cable (#31, below): `order` sets it (kept in NVS and on the TF card); nothing just reports. Reply `link` (below) |
 | `ping` | | knob replies `pong` with `bat_mv` |
-| `pair` | `key` 64 hex chars | **USB only.** This computer's Wi-Fi link key (`~/.knobpilot/link.key`). The daemon sends it on every cable connect; the knob keeps the last 8 computers' keys in NVS (slot 0 = most recently plugged in; one key from older firmware becomes slot 0) and replies `pair` `ok`, `id`, `hosts` (keys kept) |
+| `pair` | `key` 64 hex chars, `name`? (host name, ≤31), `os`? darwin/linux | **USB only.** This computer's link key (`~/.knobpilot/link.key`, used by the Wi-Fi and Bluetooth links). The daemon sends it on every cable connect; the knob keeps the last 8 computers' keys with their name and system in NVS and on the TF card (slot 0 = most recently plugged in; one key from older firmware becomes slot 0), at once, without a restart, and replies `pair` `ok`, `id`, `hosts` (keys kept), `sd` 1 when the TF card holds the record |
 | `profile` | `put` {..}, `ts` epoch s · or nothing | **USB only.** The daemon's settings travel with the knob (host/knobpilot/autosetup.py): `put` stores them (at most 3 KB of JSON, NVS) and replies `profile` `ok`, `ts`; nothing replies `profile` `ts` (0 = none stored), `data`. Content: `{"v":1,"common":{config keys that differ from the defaults},"plat":{"darwin"\|"linux":{notifications}}}`; never secrets. On every cable connect the daemon reads it, then takes it (a computer with no changes of its own, or an older local copy; the old file stays as config.json.bak) or writes its own back |
 | `wifi` | `ssid`, `pass` · or `forget` (ssid) · or `off` 1 · or `scan` 1 · or nothing | **USB only** (refused over TCP, so listing is USB-only too; the daemon caches the last `nets` list for the Wi-Fi case). The knob keeps up to 5 networks (slot 0 = newest). `ssid`+`pass`: add, or update the password of a saved ssid; either way it moves to the front and the knob reconnects. `forget`: remove that one network. `off` 1: **forget all networks and turn Wi-Fi off** (unchanged meaning). Nothing: just report. Reply `wifi`: `state` off/connecting/up/linked, `nets` `[{ssid, cur?:true}]` (`cur` = the network joined or being joined; never passwords), `ssid` (current, else first saved; kept for older hosts), `ip`, `rssi`, `id`, `paired`. `scan` 1: reply `wifi_scan` instead (below) |
 | `wifi_scan` | `aps` `[{ssid, rssi, auth, saved?:true}]`, `err` on failure | Reply to `wifi` `scan`. Works while joined (the link is untouched), while connecting or with Wi-Fi off (the radio is raised just for the scan, same RAM guard). Hidden SSIDs dropped, one entry per SSID (strongest), sorted by `rssi`, max 20. `auth` open/wep/wpa/wpa2/wpa3/enterprise/other. Takes 2-4 s |
@@ -50,8 +51,9 @@ Lines that do not start with `{` (ROM boot text) are ignored by the host. Firmwa
 | `pwr` | `dt` ms, `mhz`, `c0`/`c1` core busy per mille, `top` [[task,per mille]x3], `fps` frames/s, `touch` reads/s, `knob` timer ticks/s, `hap` effects, `txb`/`rxb` B/s, `rxm` msg/s, `scr` lit/dim/dark/game, `bl` %, `ref` refresh ms, `mv`/`avg`, `ext`, `link`, `rssi`, `heap` internal free, `page` | Power analysis sample (#20), only while the host asked for it with `{"t":"pwr","on":1,"s":5}` (1-60 s; `on` 0 stops). `knobpilot power on/watch/mark/report` drives it; samples go to `~/.knobpilot/power.jsonl` |
 | `menu` | `open` 1 | main menu opened (informational; the host ignores it) |
 | `theme_mode` | `auto` bool, `id` (stock theme id when `auto` is false) | theme picked on the knob's Theme page; also sent after `hello` |
-| `bat` | `mv`, `pct` (-1 = unknown), `ext` 1 = on external power, `ext_s` seconds on it, `link` usb/wifi, `ip` Wi-Fi address or "" | knob battery, every 30 s and on change |
+| `bat` | `mv`, `pct` (-1 = unknown), `ext` 1 = on external power, `ext_s` seconds on it, `link` usb/wifi/ble, `ip` Wi-Fi address or "" | knob battery, every 30 s and on change |
 | `pong` | `bat_mv` | reply to `ping` |
+| `link` | `order` auto/wifi/ble, `radio` wifi/ble/off (the one running), `via` usb/wifi/ble/none, `wifi` (as `wifi` `state`), `ble` off/adv/linked/nomem, `sd` 1/0, `dma` internal DMA bytes free | reply to `link`, and on every radio switch |
 | `log` | `m` | firmware log line |
 | `art_retry` | `id` | cover arrived incomplete; host resends |
 
@@ -109,8 +111,11 @@ preview. Debug: `{"t":"goto","page":"menu"}` opens it; `tools/sim/menu.sh <style
 
 ## Wake from deep sleep (#29)
 A wake is a reboot, but it skips the boot animation (power-on still plays it) and shows the connection ring
-(`firmware/main/connect.inc`): Wi-Fi, computer, data (the first `state` with `vol`). A turn changes nothing
-until then; a tap (after 2 s) skips to Home, which shows `--`, "Not connected" and a badge that reopens the ring.
+(`firmware/main/connect.inc`): radio (Wi-Fi joined or Bluetooth advertising), computer, data (the first `state`
+with `vol`). A turn changes nothing until then. The ring also opens whenever the computer is lost and stays until
+it is back (#31): without one the knob has nothing to do. A tap (after 2 s) switches the radio (`tap: use
+Bluetooth` / `tap: use Wi-Fi`, when the other one could run) and keeps that as the order. Only on the battery does
+it give up after 60 s so the knob can sleep; Home then shows `--`, "Not connected" and a badge that reopens it.
 To be quick the knob keeps the last access point's channel and BSSID across sleep (no scan; a failure falls back
 to the scan), asks DHCP for its last address and beacons as soon as it has one; the daemon connects the moment
 a knob that was silent announces itself. Where a firewall eats beacons it keeps knocking on the last address about
@@ -167,7 +172,38 @@ page changed, with the page shown and the link) and every peripheral percent cha
 (90 days kept). `knobpilot battery [--days N] [--json]` (or socket op `battery_report`) sums each on-battery step's
 percent drop per page and per link (where the cell goes), the %/h rate, an estimated time left and plug-in count, plus
 drain rate / time left per peripheral.
-Debug (sim): `kbat <pct> <ext>`, `linkev <0|1>`, `batempty`.
+Debug (sim): `kbat <pct> <ext>`, `linkev <0|1>`, `batempty`, `radio <wifi|ble|off> [can_wifi can_ble]`.
+
+## Direct link (BLE) and the TF card (#31)
+
+**Why BLE.** ESP-IDF has no Wi-Fi Direct (P2P) and macOS offers no API for it (nor for Wi-Fi Aware). A knob
+SoftAP would take the computer off its own network. Bluetooth LE leaves the computer's Wi-Fi alone and hops
+around a crowded 2.4 GHz band. Firmware: NimBLE (`firmware/main/ble_link.c`); host: `bleak` (`host/knobpilot/ble.py`).
+
+**One radio at a time** (`firmware/main/link_mgr.c`). Wi-Fi and Bluetooth together left the display 16.6 KB of
+internal DMA RAM (needs 28 KB; SPI transfers failed), so the knob runs one: measured free with Wi-Fi up ~54 KB,
+with Bluetooth ~50 KB. The **order** (`link` `order`): `auto` (nobody chose: Wi-Fi first), `wifi`, `ble`. The
+first possible radio runs (Wi-Fi needs a saved network, Bluetooth a paired computer); without a host over it
+for 30 s (Wi-Fi) / 20 s (Bluetooth) the knob switches to the other and back, until a host links. A linked radio
+stays. A tap on the connection ring and the daemon's settings (`knobpilot link auto|wifi|ble`, Settings →
+General → Knob connects) set the order. A Wi-Fi scan over the cable borrows the radio from Bluetooth.
+
+**GATT.** Service `a3c87500-8ed3-4bdf-8a39-a01bebede295`; RX `…7501…` (host writes, with or without response),
+TX `…7502…` (knob notifies). Advertising: the service UUID, scan response name `KnobPilot kp-xxxxxx`, 100 ms on
+the cable, 500 ms on the battery, only while no host is connected. JSON lines cut into MTU−3 pieces both ways
+(MTU 247 preferred). After the host subscribes to TX the knob sends the same `auth` challenge as over TCP and
+needs the same proof within 5 s; `pair`, `wifi`, `profile` are refused (cable only). No OS pairing/bonding; the
+traffic is not encrypted (like the TCP link). The daemon connects when the knob advertises (it only does while
+its radio is on Bluetooth), keeps a standby link while on the cable like the Wi-Fi standby, and sends no album
+art over Bluetooth (260 KB would hold the link for seconds). macOS kills a process that touches Bluetooth when
+its app lacks `NSBluetoothAlwaysUsageDescription`: the daemon only starts the scan when the app it runs under
+declares it (`knobpilot install-service` builds KnobPilot.app with it). Config `bluetooth`: false turns it off.
+
+**TF card.** The slot is on the S3 (SDMMC 4-bit: CLK 4, CMD 3, D0 5, D1 6, D2 42, D3 2). `/sd/knobpilot/link.json`
+holds the saved networks, the paired computers (name, system) and the order; Wi-Fi passwords and link keys are
+sealed with AES-256-GCM under a per-knob key in NVS (`"enc:" + hex(iv|tag|ciphertext)`), so the card alone gives
+nothing away. Written on every change (a `pair` on the cable, a network saved, the order) next to NVS; at boot a
+record this knob sealed wins over NVS, a foreign or damaged one is rewritten from NVS. No card: NVS only.
 
 ## KnobOS port (append-only)
 

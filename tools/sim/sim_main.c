@@ -6,9 +6,10 @@
 //                                       knob <d>       knob turn
 //                                       link <0|1>     host alive or silent (game face "no link")
 //                                       kbat <pct> <ext> [min] knob battery (ext 1 = on the cable, min = time on it)
-//                                       linkev <0|1>   link toast (0 lost, 1 Wi-Fi)
+//                                       linkev <0|1|2> link toast (0 lost, 1 Wi-Fi, 2 Bluetooth)
 //                                       batempty       battery-empty card
 //                                       wifi <state> [ssid], usb <0|1>  wake ring (#29, {"t":"connect"})
+//                                       radio <wifi|ble|off> [can_wifi can_ble]  radio in use (#31)
 //                                       wait <ms>      advance the clock
 //                                       snapnow <f>    snap without the 800 ms settle
 //                                       snap <file>    write <file>.ppm (screen + top layer)
@@ -50,6 +51,13 @@ const char *wifi_link_state(void) { return s_wifi_state; }
 const char *wifi_link_ssid(void) { return s_wifi_ssid; }
 static bool s_usb;
 bool proto_usb_plugged(void) { return s_usb; }
+// Radio (#31): "radio <wifi|ble|off> [can_wifi can_ble]" script lines; a tap on the ring switches it.
+#include "link_mgr.h"
+static radio_t s_radio = RADIO_WIFI;
+static bool s_can[3] = {false, true, true};
+radio_t link_mgr_radio(void) { return s_radio; }
+bool link_mgr_can(radio_t r) { return s_can[r]; }
+void link_mgr_prefer(radio_t r) { fprintf(stderr, "prefer %s\n", r == RADIO_BLE ? "ble" : "wifi"); s_radio = r; }
 void touch_lowpower(bool on) { (void)on; }
 void haptic_play(haptic_t k) { (void)k; }
 void haptic_effect(uint8_t e) { (void)e; }
@@ -208,13 +216,21 @@ int main(int argc, char **argv)
             int p = -1, e = 1, min = 0;
             sscanf(line + 5, "%d %d %d", &p, &e, &min);
             ui_knob_battery(p, e != 0, min);
-        } else if (strncmp(line, "linkev ", 7) == 0) {   // link toast: linkev 0 lost / 1 wifi
-            ui_link_event(atoi(line + 7) ? UI_LINK_WIFI : UI_LINK_LOST);
+        } else if (strncmp(line, "linkev ", 7) == 0) {   // link toast: linkev 0 lost / 1 wifi / 2 bluetooth
+            int ev = atoi(line + 7);
+            ui_link_event(ev == 2 ? UI_LINK_BLE : ev ? UI_LINK_WIFI : UI_LINK_LOST);
         } else if (strcmp(line, "batempty") == 0) {
             ui_battery_empty();
         } else if (strncmp(line, "wifi ", 5) == 0) {   // wifi <off|connecting|up> [ssid]
             s_wifi_ssid[0] = 0;
             sscanf(line + 5, "%15s %39[^\n]", s_wifi_state, s_wifi_ssid);
+        } else if (strncmp(line, "radio ", 6) == 0) {   // radio <wifi|ble|off> [can_wifi can_ble]
+            char r[8] = "";
+            int cw = 1, cb = 1;
+            sscanf(line + 6, "%7s %d %d", r, &cw, &cb);
+            s_radio = strcmp(r, "ble") == 0 ? RADIO_BLE : strcmp(r, "off") == 0 ? RADIO_OFF : RADIO_WIFI;
+            s_can[RADIO_WIFI] = cw;
+            s_can[RADIO_BLE] = cb;
         } else if (strncmp(line, "usb ", 4) == 0) {
             s_usb = atoi(line + 4) != 0;
         } else if (strncmp(line, "link ", 5) == 0) {   // host alive (1) or silent (0)

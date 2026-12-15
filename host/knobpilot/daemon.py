@@ -63,7 +63,8 @@ class Daemon:
         self.cfg = config_mod.load()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.device = Device(on_message=self._from_device_thread, on_connect=self._on_connect_thread,
-                             wifi=bool(self.cfg.get("wifi", True)), knob_host=str(self.cfg.get("knob_host", "")))
+                             wifi=bool(self.cfg.get("wifi", True)), knob_host=str(self.cfg.get("knob_host", "")),
+                             bluetooth=bool(self.cfg.get("bluetooth", True)))
         self.device._wrong_side_cb = _desktop_alert   # plug the wrong way round: say so on screen, not just in the log
         from .ports.ha import HAPort   # port: Home Assistant + printer, polls only while its page is visible
         self.ha = HAPort(self.cfg, lambda msg: self.device.send(msg), self._run)
@@ -74,6 +75,8 @@ class Daemon:
         self._page = ""                    # page the knob shows, for the drain report
         self.knob_bat: dict = {}           # last {"t":"bat"} from the knob: mv, pct, ext, link (#18)
         self._wifi_fut: Optional[asyncio.Future] = None
+        self._link_fut: Optional[asyncio.Future] = None
+        self.knob_link: dict = {}   # last {"t":"link"} status: radio, order, TF card (#31)
         self._wifi_want = "wifi"           # reply type the pending _wifi_cmd waits for
         self._profile_fut: Optional[asyncio.Future] = None
         self._auto_wifi_tried: set[str] = set()
@@ -189,7 +192,15 @@ class Daemon:
             if self._pages_fut and not self._pages_fut.done():
                 self._pages_fut.set_result(m)
         elif t == "pair":
-            log.info("knob %s paired with this computer", m.get("id"))
+            log.info("knob %s paired with this computer (%s computers kept%s)", m.get("id"), m.get("hosts"),
+                     ", on its TF card" if m.get("sd") else "")
+        elif t == "link":   # which radio the knob runs and in what order it tries them (#31)
+            if {k: m.get(k) for k in ("order", "radio", "sd")} != {k: self.knob_link.get(k) for k in ("order", "radio", "sd")}:
+                log.info("knob link: radio %s, order %s, TF card %s (DMA free %s)", m.get("radio"), m.get("order"),
+                         "yes" if m.get("sd") else "no", m.get("dma"))
+            self.knob_link = m
+            if self._link_fut and not self._link_fut.done():
+                self._link_fut.set_result(m)
         elif t == "hello":
             log.info("knob fw %s over %s, battery %s mV", m.get("fw"), self.device.transport, m.get("bat_mv"))
             self._page = str(m.get("page") or self._page)
@@ -430,6 +441,9 @@ class Daemon:
         raw = await self._run(artwork.fetch, source, getattr(self, "_art_b64", ""),
                               getattr(self, "_art_url", "")) if source else None
         px = await self._run(artwork.to_rgb565, raw) if raw else None
+        if px and self.device.transport == "ble":
+            # 260 KB of pixels would hold the Bluetooth link (tens of KB/s) for many seconds: no cover there.
+            px = None
         if not px:
             self.device.send({"t": "art_clear"})
             return
@@ -671,6 +685,10 @@ class Daemon:
                 writer.write((json.dumps(await self._wifi_cmd(req.get("msg") or {})) + "\n").encode())
                 await writer.drain()
                 return
+            elif op == "link":
+                writer.write((json.dumps(await self._link_cmd(req.get("order"))) + "\n").encode())
+                await writer.drain()
+                return
             writer.write(b'{"ok":true}\n')
             await writer.drain()
         except Exception as e:
@@ -776,13 +794,28 @@ class Daemon:
         r = await self._wifi_cmd({"ssid": ssid, "pass": password})
         log.info("gave the knob this computer's Wi-Fi %s: %s", ssid, "ok" if r.get("ok") else r.get("error"))
 
+    async def _link_cmd(self, order: Optional[str]) -> dict:
+        """The knob's link order (#31): auto (Wi-Fi first, then Bluetooth) / wifi / ble. Any link may set it."""
+        if not self.device.connected:
+            return {"ok": False, "error": "knob not connected", **({"last": self.knob_link} if self.knob_link else {})}
+        if order is not None and order not in ("auto", "wifi", "ble"):
+            return {"ok": False, "error": "order must be auto, wifi or ble"}
+        self._link_fut = self.loop.create_future()
+        self.device.send({"t": "link", **({"order": order} if order else {})})
+        try:
+            r = await asyncio.wait_for(self._link_fut, timeout=4)
+        except asyncio.TimeoutError:
+            return {"ok": False, "error": "no answer from the knob (old firmware?)"}
+        return {"ok": True, "link": self.device.transport, **{k: v for k, v in r.items() if k != "t"}}
+
     async def _wifi_cmd(self, msg: dict) -> dict:
         """Wi-Fi settings go to the knob over the cable only (it ignores them over the air). Without the
         cable the reply is an error that still carries the last saved-network list (`nets`, `nets_cached`)."""
         if self.device.transport != "usb":
             st = {"ok": False, "link": self.device.transport, "knob": self.device.port}
-            st["error"] = ("the knob is linked over Wi-Fi; plug in the USB cable to change its network"
-                           if self.device.transport == "wifi" else "knob not connected: plug in the USB cable")
+            st["error"] = (f"the knob is linked over {'Bluetooth' if self.device.transport == 'ble' else 'Wi-Fi'}; "
+                           "plug in the USB cable to change its network"
+                           if self.device.transport in ("wifi", "ble") else "knob not connected: plug in the USB cable")
             if self.wifi_nets:
                 st.update(nets=self.wifi_nets["nets"], nets_cached=True, nets_ts=self.wifi_nets["ts"])
             return st

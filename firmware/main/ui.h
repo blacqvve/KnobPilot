@@ -13,7 +13,7 @@ void ui_on_knob(int steps);
 // Power task (#18): the knob's own battery (pct -1 = unknown; ext = on the cable) and link changes.
 // Both take the LVGL lock themselves.
 void ui_knob_battery(int pct, bool ext, int ext_min);   // ext_min: time on the cable (#24)
-typedef enum { UI_LINK_LOST, UI_LINK_WIFI } ui_link_event_t;
+typedef enum { UI_LINK_LOST, UI_LINK_WIFI, UI_LINK_BLE } ui_link_event_t;
 void ui_link_event(ui_link_event_t ev);
 void ui_battery_empty(void);   // last card before deep sleep
 bool ui_sleep_due(void);       // on the battery and untouched long enough for deep sleep (#22)

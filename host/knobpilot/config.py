@@ -44,6 +44,9 @@ DEFAULT_CONFIG = {
     # knob_host: fixed "ip" or "ip:port" when broadcasts do not reach this computer.
     "wifi": True,
     "knob_host": "",
+    # Direct link over Bluetooth LE (#31): when the knob's radio is on Bluetooth, connect to it there. The
+    # computer keeps its own Wi-Fi. Needs the bleak package (and Bluetooth permission on macOS).
+    "bluetooth": True,
     # macOS menu bar item inside the daemon (ports/menubar.py); false turns it off.
     "menubar": True,
     # Home Assistant page + 3D printer page (port from KnobOS). The token is not here: `knobpilot ha set-token`.
