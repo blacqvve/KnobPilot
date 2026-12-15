@@ -876,6 +876,14 @@ class Daemon:
             self.pending.pop(rid, None)
 
     # ---------- main ----------
+    @staticmethod
+    def _ask_accessibility() -> None:
+        """Only under KnobPilot.app: from a terminal the prompt would list the terminal instead."""
+        from .ble import macos_bluetooth_ok
+        from .ports import jog
+        if macos_bluetooth_ok()[1] == "KnobPilot.app" and jog.request():
+            log.info("asked macOS for Accessibility (System Settings > Privacy & Security > Accessibility > KnobPilot)")
+
     async def run(self) -> None:
         self.loop = asyncio.get_running_loop()
         ensure_home()
@@ -884,6 +892,8 @@ class Daemon:
         server = await asyncio.start_unix_server(self._handle_client, path=str(SOCKET))
         os.chmod(SOCKET, 0o600)
         log.info("listening on %s", SOCKET)
+        if IS_MAC:
+            self._ask_accessibility()
         self.device.start()
         await asyncio.gather(server.serve_forever(), self._state_loop(), self._stats_loop(), self._notif_loop(), self._sessions_loop(), self._battery_loop(), self._audio_loop(),
                              self._theme_loop())

@@ -37,6 +37,31 @@ def trusted() -> Optional[bool]:
         return None
 
 
+def request() -> bool:
+    """Asks macOS for Accessibility when missing: adds the responsible app (KnobPilot.app) to the
+    Accessibility list and shows the system prompt. Plain AXIsProcessTrusted() never lists the app."""
+    if trusted() is not False:
+        return False
+    try:
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        cf.CFDictionaryCreate.restype = ctypes.c_void_p
+        cf.CFDictionaryCreate.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+                                          ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        key = ctypes.c_void_p.in_dll(_AX, "kAXTrustedCheckOptionPrompt")
+        val = ctypes.c_void_p.in_dll(cf, "kCFBooleanTrue")
+        opts = cf.CFDictionaryCreate(None, ctypes.byref(key), ctypes.byref(val), 1,
+                                     ctypes.addressof(ctypes.c_byte.in_dll(cf, "kCFTypeDictionaryKeyCallBacks")),
+                                     ctypes.addressof(ctypes.c_byte.in_dll(cf, "kCFTypeDictionaryValueCallBacks")))
+        _AX.AXIsProcessTrustedWithOptions.restype = ctypes.c_bool
+        _AX.AXIsProcessTrustedWithOptions.argtypes = [ctypes.c_void_p]
+        _AX.AXIsProcessTrustedWithOptions(opts)
+        cf.CFRelease(opts)
+        return True
+    except (OSError, AttributeError, ValueError):
+        return False
+
+
 def plan(m: dict) -> list[tuple]:
     """Maps one `jog` message to actions: ("wheel", v, h) · ("key", vk, cmd, count) · ("volume", delta)."""
     try:
