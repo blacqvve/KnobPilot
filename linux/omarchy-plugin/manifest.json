@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.hasanemretonguc.knobpilot",
+  "name": "KnobPilot",
+  "version": "0.2.0",
+  "author": "Hasan Emre Tonguç",
+  "description": "Knob link, battery and daemon control in the bar.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Panel.qml" },
+  "barWidget": {
+    "displayName": "KnobPilot",
+    "description": "Desk knob status and daemon control. Talks to the KnobPilot daemon over its local socket.",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

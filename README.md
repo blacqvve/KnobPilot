@@ -41,6 +41,10 @@ Now Playing from any app or browser (YouTube Music etc.) needs the [`media-contr
 
 `install` sets `"menubar": false` in `~/.knobpilot/config.json`, so the daemon's built-in PyObjC menu bar does not start. Without the Swift app, `"menubar": true` (default) keeps the PyObjC menu bar; Linux is unaffected. Accessibility and Full Disk Access belong to `/Applications/KnobPilot.app` (the daemon launcher), not to the menu app. Tokens are stored by the daemon in the login Keychain (service `knobpilot`).
 
+## Omarchy bar plugin
+
+`linux/omarchy-plugin/` is the Linux counterpart of the menu bar app: a knob icon in the Omarchy bar (dim without a knob, urgent colour without a daemon) and a panel with the link and battery state, restart / stop / logs, start at login, and a switch for every page of the knob (Home stays on; the knob keeps the choice). `scripts/install-linux.sh` links it into `~/.config/omarchy/plugins/` and puts it on the bar. The Mac app's Wi-Fi, Home Assistant and AI limits panes are not repeated; use `knobpilot wifi` / `knobpilot ha`.
+
 ## Styles
 
 Seven drawing styles, every page follows the one you pick (Theme page). Each row: Home, System, Inbox, Claude, Battery, Audio output, Approval, Game, Sleep.

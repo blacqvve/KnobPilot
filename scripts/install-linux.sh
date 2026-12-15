@@ -5,6 +5,7 @@
 #      /dev/uinput (the Jog page's scroll / zoom / arrow input)
 #   3. Python venv + daemon, systemd user service bound to the Hyprland session
 #   4. MangoHud for in-game FPS, in every game started from Steam / Battle.net (setup-mangohud.sh)
+#   5. Omarchy bar plugin (linux/omarchy-plugin), where the Omarchy shell is present
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -38,6 +39,14 @@ host/.venv/bin/knobpilot install-service
 
 echo "==> in-game FPS (MangoHud)"
 scripts/setup-mangohud.sh
+
+if command -v omarchy >/dev/null; then
+  echo "==> Omarchy bar plugin"
+  id=io.github.hasanemretonguc.knobpilot
+  mkdir -p ~/.config/omarchy/plugins
+  ln -sfn "$root/linux/omarchy-plugin" ~/.config/omarchy/plugins/$id
+  omarchy bar put $id --section right
+fi
 
 echo
 echo "Done. Plug the knob in (if the screen stays dark, flip the USB-C plug)."

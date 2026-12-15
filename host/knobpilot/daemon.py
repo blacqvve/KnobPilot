@@ -61,6 +61,7 @@ class Daemon:
         self.knob_bat: dict = {}           # last {"t":"bat"} from the knob: mv, pct, ext, link (#18)
         self._wifi_fut: Optional[asyncio.Future] = None
         self._wifi_want = "wifi"           # reply type the pending _wifi_cmd waits for
+        self._pages_fut: Optional[asyncio.Future] = None
         self.wifi_nets: Optional[dict] = wifi_cache.load()   # {"nets": [...], "ts": epoch} last seen over USB
         self.stats = Stats()
         self.pending: dict[str, asyncio.Future] = {}
@@ -162,6 +163,9 @@ class Daemon:
                 self.wifi_nets = wifi_cache.save(m["nets"])
             if self._wifi_fut and not self._wifi_fut.done() and t == self._wifi_want:
                 self._wifi_fut.set_result(m)
+        elif t == "pages":
+            if self._pages_fut and not self._pages_fut.done():
+                self._pages_fut.set_result(m)
         elif t == "pair":
             log.info("knob %s paired with this computer", m.get("id"))
         elif t == "hello":
@@ -616,6 +620,10 @@ class Daemon:
                 writer.write((json.dumps({"ok": True, "every": self._pwr_every}) + "\n").encode())
                 await writer.drain()
                 return
+            elif op == "pages":
+                writer.write((json.dumps(await self._pages_cmd(req.get("off"))) + "\n").encode())
+                await writer.drain()
+                return
             elif op == "apply_config":
                 self.apply_config()
             elif op in ("secret", "test", "hub_import"):
@@ -649,6 +657,21 @@ class Daemon:
             self.ha.reconfigure(self.cfg)
         if self.loop:
             self.loop.call_soon_threadsafe(go)
+
+    async def _pages_cmd(self, off=None) -> dict:
+        """The knob's page switches. The knob stores them; `off` (page names) replaces the set."""
+        if not self.device.connected:
+            return {"ok": False, "error": "knob not connected"}
+        fut = self._pages_fut = self.loop.create_future()
+        msg: dict = {"t": "pages"}
+        if isinstance(off, list):
+            msg["off"] = [str(n) for n in off[:16]]
+        self.device.send(msg)
+        try:
+            r = await asyncio.wait_for(fut, timeout=4)
+        except asyncio.TimeoutError:
+            return {"ok": False, "error": "no answer from the knob (old firmware?)"}
+        return {"ok": True, "pages": [{"name": n, "title": title, "on": bool(on)} for n, title, on in r.get("items", [])]}
 
     async def _wifi_cmd(self, msg: dict) -> dict:
         """Wi-Fi settings go to the knob over the cable only (it ignores them over the air). Without the

@@ -36,6 +36,21 @@ static const int8_t MI_AX[MI_FIXED][2] = {{0, 0}, {1, -1}, {1, 0}, {0, 1}, {-1, 
 static const int8_t MI_AX_EXTRA[MI_EXTRA_MAX][2] = {{-1, -1}, {2, -2}, {0, -2}, {2, 0}, {-2, 0}};
 static const char *mi_name(int i) { return mi_extra(i) ? PAGES[s_mi_pg[i]].title : MI_NAME[i]; }
 
+// The page an item opens (Audio, Sleep and Queue belong to Home). A switched-off page has no bubble:
+// every loop over the items skips it, the other bubbles keep their slots.
+static int mi_page(int i)
+{
+    switch (i) {
+    case MI_INBOX: return PG_INBOX;
+    case MI_CLAUDE: return PG_CLAUDE;
+    case MI_BT: return PG_BT;
+    case MI_SYSTEM: return PG_SYSTEM;
+    case MI_COLORS: case MI_STYLE: return PG_THEME;
+    }
+    return mi_extra(i) ? s_mi_pg[i] : PG_HOME;
+}
+static bool mi_hidden(int i) { return page_off(mi_page(i)); }
+
 #define MN_CY      150   // middle of the honeycomb (the focused bubble)
 #define MN_SPACE   92    // distance between neighbouring bubbles
 #define MN_D       70    // bubble size before the fisheye
@@ -54,6 +69,7 @@ static lv_obj_t *s_mbtn, *s_mbtn_pill, *s_mbtn_lbl, *s_mbtn_dot[3], *s_mbtn_dots
 static lv_timer_t *s_menu_timer, *s_mbtn_flash_timer;
 static int s_mi_focus, s_mi_here;
 static uint8_t s_mi_walk[MI_MAX], s_mi_wpos[MI_MAX];   // knob walk: walk index -> item, item -> walk index
+static int s_mi_walk_n;                                 // items in the walk: those whose page is on
 static bool s_mn_drag, s_mn_dragged;   // finger panning / the press moved (so no tap on release)
 static int32_t s_mn_dx0, s_mn_dy0, s_mn_lx, s_mn_ly;   // press point, last point
 #define MN_TAP_PX 8   // focused item, item of the page the menu came from
@@ -115,6 +131,7 @@ static void menu_layout(void)
 {
     float X[MI_MAX], Y[MI_MAX], D[MI_MAX], P[MI_MAX];
     for (int i = 0; i < MI_N; i++) {
+        if (mi_hidden(i)) { X[i] = Y[i] = D[i] = P[i] = 0; continue; }
         float x, y;
         mn_ax_px(i, &x, &y);
         float dx = x - s_mn_px, dy = y - s_mn_py, dist = sqrtf(dx * dx + dy * dy);
@@ -133,6 +150,7 @@ static void menu_layout(void)
     for (int it = 0; it < 40; it++)
         for (int a = 0; a < MI_N; a++)
             for (int b = a + 1; b < MI_N; b++) {
+                if (mi_hidden(a) || mi_hidden(b)) continue;
                 float ex = X[b] - X[a], ey = Y[b] - Y[a], dd = sqrtf(ex * ex + ey * ey);
                 float over = (D[a] + P[a] + D[b] + P[b]) / 2 + 3 - dd;
                 if (over <= 0) continue;
@@ -148,6 +166,7 @@ static void menu_layout(void)
     for (int it = 0; it < 8; it++)
         for (int a = 0; a < MI_N; a++)
             for (int b = a + 1; b < MI_N; b++) {
+                if (mi_hidden(a) || mi_hidden(b)) continue;
                 float ex = X[b] - X[a], ey = Y[b] - Y[a];
                 float over = (D[a] + P[a] + D[b] + P[b]) / 2 + 3 - sqrtf(ex * ex + ey * ey);
                 if (over <= 0) continue;
@@ -194,7 +213,7 @@ static void mn_build_walk(void)
         int first = n;
         float off[MI_MAX];
         for (int i = 0; i < MI_N; i++) {
-            if (mn_hexring(i) != ring) continue;
+            if (mn_hexring(i) != ring || mi_hidden(i)) continue;
             float o = mn_deg(i) - ref;
             while (o < 0) o += 360;
             while (o >= 360) o -= 360;
@@ -206,6 +225,7 @@ static void mn_build_walk(void)
         if (n > first) ref = mn_deg(s_mi_walk[n - 1]) - 0.5f;
     }
     for (int k = 0; k < n; k++) s_mi_wpos[s_mi_walk[k]] = (uint8_t)k;
+    s_mi_walk_n = n;
 }
 
 // The item whose bubble is nearest the pan point (the middle of the screen).
@@ -214,6 +234,7 @@ static int mn_nearest(void)
     int best = 0;
     float bd = 1e9f;
     for (int i = 0; i < MI_N; i++) {
+        if (mi_hidden(i)) continue;
         float x, y;
         mn_ax_px(i, &x, &y);
         float d = (x - s_mn_px) * (x - s_mn_px) + (y - s_mn_py) * (y - s_mn_py);
@@ -512,7 +533,7 @@ static float mn_badge_cover(int i, int bx, int by, int w, int h)
 {
     float cost = 0;
     for (int j = 0; j < MI_N; j++) {
-        if (j == i) continue;
+        if (j == i || mi_hidden(j)) continue;
         float cx = LV_CLAMP(bx - w / 2, s_mn_pos[j].x, bx + w / 2), cy = LV_CLAMP(by - h / 2, s_mn_pos[j].y, by + h / 2);
         float dx = cx - s_mn_pos[j].x, dy = cy - s_mn_pos[j].y, in = s_mn_pos[j].d * 0.4f - sqrtf(dx * dx + dy * dy);
         if (in > 0) cost += in;
@@ -785,9 +806,10 @@ static void menu_draw_cb(lv_event_t *e)
         }
     for (int k = 0; k < MI_N; k++) {
         int i = order[k];
-        mn_bubble(L, i, &s_mn_pos[i], i == s_mi_focus, i == s_mi_here);
+        if (!mi_hidden(i)) mn_bubble(L, i, &s_mn_pos[i], i == s_mi_focus, i == s_mi_here);
     }
-    for (int k = 0; k < MI_N; k++) mn_badge(L, order[k], s_mn_pos[order[k]].x, s_mn_pos[order[k]].y, s_mn_pos[order[k]].d);   // badges on top
+    for (int k = 0; k < MI_N; k++)   // badges on top
+        if (!mi_hidden(order[k])) mn_badge(L, order[k], s_mn_pos[order[k]].x, s_mn_pos[order[k]].y, s_mn_pos[order[k]].d);
     mn_tag(L);
     // ✕: the same spot as the menu button that opened it
     mn_circle(L, 180, MN_X_Y, MN_X_D, C_SURF2);
@@ -915,8 +937,8 @@ static void menu_knob(int steps)
 {
     menu_touch();
     int w = s_mi_wpos[s_mi_focus] + steps;
-    bool wrap = w < 0 || w >= MI_N;
-    w = ((w % MI_N) + MI_N) % MI_N;
+    bool wrap = w < 0 || w >= s_mi_walk_n;
+    w = ((w % s_mi_walk_n) + s_mi_walk_n) % s_mi_walk_n;
     if (s_mi_walk[w] == s_mi_focus) return;
     menu_focus(s_mi_walk[w]);
     haptic_play(wrap ? HAPTIC_CLICK : HAPTIC_TICK);
@@ -953,6 +975,7 @@ static void menu_pressing_cb(lv_event_t *e)
     s_mn_ly = p.y;
     float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;   // stay within the bubbles
     for (int i = 0; i < MI_N; i++) {
+        if (mi_hidden(i)) continue;
         float x, y;
         mn_ax_px(i, &x, &y);
         x0 = LV_MIN(x0, x); x1 = LV_MAX(x1, x); y0 = LV_MIN(y0, y); y1 = LV_MAX(y1, y);
@@ -1014,6 +1037,7 @@ static void menu_click_cb(lv_event_t *e)
     }
     int best = -1, best_d = 0;
     for (int i = 0; i < MI_N; i++) {   // the biggest bubble under the finger (8 px slack for small ones)
+        if (mi_hidden(i)) continue;
         int ex = p.x - s_mn_pos[i].x, ey = p.y - s_mn_pos[i].y, r = s_mn_pos[i].d / 2 + 8;
         if (ex * ex + ey * ey <= r * r && s_mn_pos[i].d > best_d) { best = i; best_d = s_mn_pos[i].d; }
     }

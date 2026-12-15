@@ -7,6 +7,7 @@ Lines that do not start with `{` (ROM boot text) are ignored by the host. Firmwa
 
 | t | fields | effect |
 |---|---|---|
+| `pages` | `off`? (page names) | which pages the knob shows: `off` replaces the switched-off set (kept in NVS; `home` cannot be switched off; a switched-off page leaves the swipe row, the menu and `goto`). The knob answers `pages` with `items: [[name, title, 0\|1], …]` |
 | `hello` | `name`? | knob replies `hello` (and `theme_mode`); `name` is the computer's host name, shown while it syncs after a wake |
 | `connect` | | debug: show the wake-from-sleep connection ring (below) |
 | `ping` | | knob replies `pong` with `bat_mv` |

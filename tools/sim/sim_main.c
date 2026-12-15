@@ -105,6 +105,8 @@ esp_err_t nvs_set_blob(nvs_handle_t h, const char *k, const void *v, size_t len)
 }
 esp_err_t nvs_get_u8(nvs_handle_t h, const char *k, uint8_t *v) { size_t n = 1; return nvs_get_blob(h, k, v, &n); }
 esp_err_t nvs_set_u8(nvs_handle_t h, const char *k, uint8_t v) { return nvs_set_blob(h, k, &v, 1); }
+esp_err_t nvs_get_str(nvs_handle_t h, const char *k, char *v, size_t *len) { return nvs_get_blob(h, k, v, len); }
+esp_err_t nvs_set_str(nvs_handle_t h, const char *k, const char *v) { return nvs_set_blob(h, k, v, strlen(v) + 1); }
 esp_err_t nvs_commit(nvs_handle_t h) { return ESP_OK; }
 void nvs_close(nvs_handle_t h) {}
 

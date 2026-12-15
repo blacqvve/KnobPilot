@@ -26,6 +26,7 @@
 #include "esp_log.h"
 #include "mbedtls/base64.h"
 #include "esp_lvgl_port.h"
+#include "src/widgets/tileview/lv_tileview_private.h"
 #include "esp_timer.h"
 #include "esp_attr.h"
 #include "hw.h"
@@ -297,6 +298,8 @@ static const page_def_t PAGES[PAGE_COUNT];
 static lv_obj_t *s_tv;
 static lv_obj_t *s_link_dot;
 static int s_page;
+static uint32_t s_pages_off;   // bit per page the host switched off (NVS "pgoff"); Home stays on
+static bool page_off(int page) { return s_pages_off & (1u << page); }
 static volatile bool s_ui_ready;   // host messages are ignored until the UI objects exist
 // wake ring (#29, connect.inc): what the code above it needs to know
 static bool s_cn_skipped;          // ring closed without a connection: badge on Home
@@ -3142,6 +3145,7 @@ static void page_switched(int from, int to);
 // Page switch without a swipe (game face shortcuts, game closed, theme Apply/Cancel, debug "goto").
 static void go_page(int page, bool queue)
 {
+    if (page_off(page)) return;
     lv_tileview_set_tile(s_tv, queue ? s_queue_tile : lv_obj_get_child(s_tv, page), LV_ANIM_OFF);
     s_in_queue = queue;
     if (page == PG_INBOX) s_unread = 0;
@@ -4025,10 +4029,91 @@ static void page_switched(int from, int to)
     proto_sendf("page", "\"name\":\"%s\"", PAGES[to].name);
 }
 
+// The visible pages sit side by side in enum order; a switched-off tile is parked below, out of reach.
+static void pages_apply(void)
+{
+    int last = PG_HOME, col = 0, home_col = 0;
+    for (int i = 0; i < PAGE_COUNT; i++)
+        if (!page_off(i)) last = i;
+    for (int i = 0; i < PAGE_COUNT; i++) {
+        lv_obj_t *tile = lv_obj_get_child(s_tv, i);
+        if (page_off(i)) {
+            lv_obj_add_flag(tile, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_pos(tile, 0, lv_pct(300));
+            continue;
+        }
+        lv_dir_t dir = (col ? LV_DIR_LEFT : LV_DIR_NONE) | (i == last ? LV_DIR_NONE : LV_DIR_RIGHT)
+                     | (i == PG_HOME ? LV_DIR_BOTTOM : LV_DIR_NONE);
+        ((lv_tileview_tile_t *)tile)->dir = dir;
+        lv_obj_remove_flag(tile, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_pos(tile, lv_pct(col * 100), 0);
+        if (i == PG_HOME) home_col = col;
+        col++;
+    }
+    lv_obj_set_pos(s_queue_tile, lv_pct(home_col * 100), lv_pct(100));
+    lv_obj_update_layout(s_tv);
+    mn_build_walk();
+    if (page_off(s_page)) go_page(PG_HOME, false);
+    lv_tileview_set_tile(s_tv, s_in_queue ? s_queue_tile : lv_obj_get_child(s_tv, s_page), LV_ANIM_OFF);
+}
+
+// NVS keeps names, not bits: the page numbers move when a port is compiled in or out.
+static uint32_t pages_mask(const char *list)
+{
+    uint32_t off = 0;
+    for (int i = 0; i < PAGE_COUNT; i++) {
+        size_t n = strlen(PAGES[i].name);
+        for (const char *p = list; i != PG_HOME && *p; p += strcspn(p, ","), p += *p == ',')
+            if (strcspn(p, ",") == n && !strncmp(p, PAGES[i].name, n)) off |= 1u << i;
+    }
+    return off;
+}
+
+static void pages_load(void)
+{
+    nvs_handle_t h;
+    char list[96] = "";
+    size_t len = sizeof(list);
+    if (nvs_open("knobpilot", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_get_str(h, "pgoff", list, &len) == ESP_OK) s_pages_off = pages_mask(list);
+    nvs_close(h);
+}
+
+// {"t":"pages","off":["jog",...]?}: applies and stores "off" when present; always answers with the list.
+static void on_pages(const cJSON *m)
+{
+    const cJSON *off = cJSON_GetObjectItem(m, "off"), *it;
+    if (cJSON_IsArray(off)) {
+        char list[96] = "";
+        size_t len = 0;
+        cJSON_ArrayForEach(it, off)
+            if (cJSON_IsString(it) && len + strlen(it->valuestring) + 2 <= sizeof(list))
+                len += snprintf(list + len, sizeof(list) - len, "%s%s", len ? "," : "", it->valuestring);
+        uint32_t mask = pages_mask(list);
+        if (mask != s_pages_off) {
+            s_pages_off = mask;
+            nvs_handle_t h;
+            if (nvs_open("knobpilot", NVS_READWRITE, &h) == ESP_OK) {
+                if (nvs_set_str(h, "pgoff", list) == ESP_OK) nvs_commit(h);
+                nvs_close(h);
+            }
+            if (menu_open_now()) menu_hide(false);
+            pages_apply();
+        }
+    }
+    char out[340] = "";
+    size_t len = 0;
+    for (int i = 0; i < PAGE_COUNT && len < sizeof(out) - 1; i++)
+        if (i != PG_HOME)
+            len += snprintf(out + len, sizeof(out) - len, "%s[\"%s\",\"%s\",%d]", len ? "," : "",
+                            PAGES[i].name, PAGES[i].title, !page_off(i));
+    proto_sendf("pages", "\"items\":[%s]", out);
+}
+
 // First boots: point at the new Theme page until it has been opened once.
 static void theme_hint_cb(lv_timer_t *t)
 {
-    if (!s_th.hint_done && s_page == PG_HOME && !s_game_on)
+    if (!s_th.hint_done && s_page == PG_HOME && !s_game_on && !page_off(PG_THEME))
         toast_show_ms("Themes", "New page left of Home: swipe right", C_ACCENT, 4000);
 }
 
@@ -4083,7 +4168,8 @@ void ui_init(lv_display_t *disp)
     lv_obj_remove_flag(s_fade, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_fade, LV_OBJ_FLAG_HIDDEN);
     s_page = PG_HOME;
-    lv_tileview_set_tile_by_index(s_tv, PG_HOME, 0, LV_ANIM_OFF);
+    pages_load();
+    pages_apply();
     menu_btn_render();
     lv_timer_t *hint = lv_timer_create(theme_hint_cb, 3500, NULL);
     lv_timer_set_repeat_count(hint, 1);
@@ -4499,7 +4585,7 @@ static void on_app_msg(const cJSON *m)
     // Host id (Notification Center record / D-Bus id) lets "msg_gone" remove it when cleared on the computer.
     lv_obj_set_user_data(row, (void *)(intptr_t)json_int(m, "id", 0));
     bool unseen = s_page != PG_INBOX || s_idle_on || s_game_up;
-    if (unseen) s_unread++;
+    if (unseen && !page_off(PG_INBOX)) s_unread++;
     unread_changed();
     if (json_has(m, "silent")) return;
     haptic_play(HAPTIC_NOTIFY);
@@ -4612,6 +4698,7 @@ void ui_on_host_msg(const cJSON *m)
         }
     }
     else if (strcmp(t, "ask") == 0) on_ask(m);
+    else if (strcmp(t, "pages") == 0) on_pages(m);
     else if (strcmp(t, "dismiss") == 0) on_dismiss(m);
     else if (strcmp(t, "notify") == 0) on_notify(m);
     else if (strcmp(t, "msg") == 0) on_app_msg(m);
