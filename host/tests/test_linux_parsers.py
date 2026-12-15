@@ -102,3 +102,14 @@ def test_pactl_sinks():
     ]
     assert rows[1]["name"] == corsair
     assert linux.parse_pactl_sinks("junk", "") == []
+
+
+def test_mac_accps_accessories():
+    from knobpilot.macos import parse_accps
+    text = """Now drawing from 'AC Power'
+ -InternalBattery-0 (id=7471203)\t100%; charged; 0:00 remaining present: true
+ -MOMENTUM 4 (id=10752911)\t70%; discharging present: true
+ -HyperX Pulsefire Haste 2 (id=40637321)\t64%; charging present: true
+"""
+    assert parse_accps(text) == [{"n": "MOMENTUM 4", "p": 70, "chg": False},
+                                 {"n": "HyperX Pulsefire Haste 2", "p": 64, "chg": True}]

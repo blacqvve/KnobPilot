@@ -201,13 +201,33 @@ def parse_bt_profile(data: dict) -> list[dict]:
     return sorted(out, key=lambda d: d["n"].lower())
 
 
+def parse_accps(text: str) -> list[dict]:
+    """`pmset -g accps` -> accessories with a battery (2.4 GHz dongle mice/keyboards and headsets that
+    system_profiler does not report), without the Mac's own battery."""
+    import re
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"\s*-(.+?) \(id=\d+\)\s+(\d+)%;\s*([^;]*)", line)
+        if m and not m.group(1).startswith("InternalBattery"):
+            out.append({"n": m.group(1).strip(), "p": min(int(m.group(2)), 100), "chg": m.group(3).strip().startswith("charging")})
+    return out
+
+
 def battery_devices() -> list[dict]:
     import json
+    devs: dict[str, dict] = {}
     try:
         r = subprocess.run(["system_profiler", "SPBluetoothDataType", "-json"], capture_output=True, text=True, timeout=10)
-        return parse_bt_profile(json.loads(r.stdout))
+        devs.update({d["n"]: d for d in parse_bt_profile(json.loads(r.stdout))})
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        return []
+        pass
+    try:
+        r = subprocess.run(["pmset", "-g", "accps"], capture_output=True, text=True, timeout=5)
+        for d in parse_accps(r.stdout):
+            devs.setdefault(d["n"], d)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return sorted(devs.values(), key=lambda d: d["n"].lower())
 
 
 # ---------- audio outputs (needs `brew install switchaudio-osx`; otherwise the knob shows none) ----------

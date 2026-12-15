@@ -189,6 +189,10 @@ static bool s_fast_used;          // one try per boot
 // event (reason 3/8/36) which must not arm the retry timer, or the timer aborts the new attempt 5 s later
 // and a slow network (enterprise-grade APs, roaming) never gets joined.
 static volatile int64_t s_self_leave_us;
+static int s_fails;               // failed joins since the last success: the first ones retry after 1 s
+static int retry_us(void) { return (s_fails++ < 3 ? 1 : 5) * 1000 * 1000; }
+
+static void apply_ps(void);
 
 static void retry_cb(void *arg)
 {
@@ -202,6 +206,7 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *e = data;
         xEventGroupClearBits(s_ev, GOT_IP_BIT);
+        apply_ps();
         bool own = esp_timer_get_time() - s_self_leave_us < 1000 * 1000 &&
                    (e->reason == WIFI_REASON_ASSOC_LEAVE || e->reason == WIFI_REASON_AUTH_LEAVE ||
                     e->reason == WIFI_REASON_STA_LEAVING);
@@ -213,11 +218,12 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
             s_last_ap.magic = 0;   // the AP moved or is gone
             if (s_conn_task) xTaskNotifyGive(s_conn_task);
         } else if (s_has_creds && e->reason != WIFI_REASON_ASSOC_LEAVE)
-            esp_timer_start_once(s_retry, 5 * 1000 * 1000);   // back off: no hot loop on battery
+            esp_timer_start_once(s_retry, retry_us());   // then back off: no hot loop on battery
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *e = data;
         ESP_LOGI(TAG, "up, ip " IPSTR, IP2STR(&e->ip_info.ip));
         s_bad = 0;
+        s_fails = 0;
         s_fast = false;
         wifi_ap_record_t ap;
         if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
@@ -227,12 +233,15 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
             s_last_ap.magic = AP_MAGIC;
         }
         xEventGroupSetBits(s_ev, GOT_IP_BIT);
+        apply_ps();
     }
 }
 
 static void apply_ps(void)
 {
-    if (s_started) esp_wifi_set_ps(s_on_battery ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
+    // Modem sleep only once joined: dozing through the authentication made busy APs time it out (reason 2).
+    bool joined = s_ev && (xEventGroupGetBits(s_ev) & GOT_IP_BIT);
+    if (s_started) esp_wifi_set_ps(s_on_battery && joined ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
 }
 
 static void client_task(void *arg);
@@ -371,6 +380,7 @@ static void connect_best(void)
     snprintf((char *)wc.sta.password, sizeof(wc.sta.password), "%s", pick.pass);
     wc.sta.threshold.authmode = pick.pass[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
     wc.sta.pmf_cfg.capable = true;
+    wc.sta.failure_retry_cnt = 3;   // the driver retries a timed-out authentication itself, no rescan in between
     wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;   // best AP of that network, not the first one heard
     wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     if (fast >= 0) {
@@ -380,7 +390,7 @@ static void connect_best(void)
         memcpy(wc.sta.bssid, s_last_ap.bssid, sizeof(wc.sta.bssid));
     }
     esp_wifi_set_config(WIFI_IF_STA, &wc);
-    if (esp_wifi_connect() != ESP_OK) esp_timer_start_once(s_retry, 5 * 1000 * 1000);
+    if (esp_wifi_connect() != ESP_OK) esp_timer_start_once(s_retry, retry_us());
 }
 
 static const char *auth_name(wifi_auth_mode_t a)
