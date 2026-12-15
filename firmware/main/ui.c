@@ -4776,10 +4776,13 @@ void ui_knob_battery(int pct, bool ext, int ext_min)
 void ui_link_event(ui_link_event_t ev)
 {
     lvgl_port_lock(0);
-    // After a wake the ring has already said it (#29).
-    if (s_ui_ready && !s_idle_on && !s_cn_woke) {
-        if (ev == UI_LINK_WIFI) toast_show_ms("Wi-Fi", "Connected to the computer", C_GREEN, 2500);
-        else toast_show("Computer lost", "Reconnecting...", C_AMBER);
+    // Computer gone (and not on the cable): the connection ring shows what is being retried and closes by
+    // itself once the computer's state is back. With the screen off nothing is opened; the wake does it.
+    if (s_ui_ready && !s_idle_on && ev == UI_LINK_LOST && !cn_active()) {
+        s_cn_woke = false;
+        cn_open(false);
+    } else if (s_ui_ready && !s_idle_on && !s_cn_woke && !cn_active() && ev == UI_LINK_WIFI) {
+        toast_show_ms("Wi-Fi", "Connected to the computer", C_GREEN, 2500);
     }
     lvgl_port_unlock();
 }
