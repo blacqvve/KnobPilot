@@ -34,6 +34,10 @@ static char s_cn_host[64];        // computer name from its "hello" (a hostname 
 
 static bool cn_active(void) { return s_cn != NULL; }
 
+// Something to connect to (#31): a saved network or a paired computer. Without one the ring has nothing to
+// wait for, so it does not show.
+static bool cn_possible(void) { return link_mgr_can(RADIO_WIFI) || link_mgr_can(RADIO_BLE); }
+
 static cn_stage_t cn_probe(void)
 {
     if (s_cn_data) return CN_READY;
@@ -223,6 +227,15 @@ static void cn_tick(lv_timer_t *tm)
         return;
     }
     uint32_t t = lv_tick_elaps(s_cn_t0);
+    // Linked (cable or radio): the ring has no reason to stay (#31). Nothing to connect to: none either.
+    if (!s_cn_data && (proto_host_alive() || proto_usb_alive())) {
+        cn_close(false);
+        return;
+    }
+    if (!s_cn_data && !proto_usb_plugged() && !cn_possible()) {
+        cn_close(true);
+        return;
+    }
     cn_stage_t st = t < CN_WAKE_MS && !s_cn_data ? CN_WAKING : cn_probe();
     if (st != s_cn_stage) {
         s_cn_stage = st;
@@ -367,6 +380,7 @@ static void cn_tap_cb(lv_event_t *e)
 static void cn_open(bool wake)
 {
     if (s_cn) return;
+    if (proto_host_alive() || proto_usb_alive() || (!proto_usb_plugged() && !cn_possible())) return;
     lv_display_trigger_activity(NULL);
     s_cn_data = s_cn_skipped = false;
     s_cn_t0 = s_cn_stage_t0 = lv_tick_get() - (wake ? 0 : CN_WAKE_MS);

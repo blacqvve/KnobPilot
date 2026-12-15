@@ -198,6 +198,11 @@ its radio is on Bluetooth), keeps a standby link while on the cable like the Wi-
 art over Bluetooth (260 KB would hold the link for seconds). macOS kills a process that touches Bluetooth when
 its app lacks `NSBluetoothAlwaysUsageDescription`: the daemon only starts the scan when the app it runs under
 declares it (`knobpilot install-service` builds KnobPilot.app with it). Config `bluetooth`: false turns it off.
+Test on the desk's cable: socket op `{"op":"usb_hold","s":120,"wireless":"ble"}` (or `wifi`, `any`) lets go of the port and
+carries on over that link as if the cable were out; `s` 0 takes the cable back.
+
+**Connection ring.** It opens when no computer is linked (cable or radio) and there is something to connect to (a saved
+network or a paired computer); linked, it closes at once; with nothing to connect to it does not open.
 
 **TF card.** The slot is on the S3 (SDMMC 4-bit: CLK 4, CMD 3, D0 5, D1 6, D2 42, D3 2). `/sd/knobpilot/link.json`
 holds the saved networks, the paired computers (name, system) and the order; Wi-Fi passwords and link keys are

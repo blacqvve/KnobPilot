@@ -305,6 +305,7 @@ static volatile bool s_ui_ready;   // host messages are ignored until the UI obj
 // wake ring (#29, connect.inc): what the code above it needs to know
 static bool s_cn_skipped;          // ring closed without a connection: badge on Home
 static bool cn_active(void);
+static bool cn_possible(void);
 static void cn_open(bool wake);
 
 // home
@@ -3738,7 +3739,8 @@ static void link_timer_cb(lv_timer_t *t)
     // No computer (and no cable): the connection ring says what is being retried, over the idle face too,
     // and again when the screen comes back on. It stays until the computer is back (#31); only on the battery
     // does it give up after 60 s (so the knob can sleep), and then stays closed until the computer is back.
-    if (!alive && lv_tick_get() > 8000 && !proto_usb_alive() && !cn_active() && !s_cn_skipped &&
+    // With nothing to connect to (no saved network, no paired computer) it does not open at all.
+    if (!alive && lv_tick_get() > 8000 && !proto_usb_alive() && !cn_active() && !s_cn_skipped && cn_possible() &&
         !s_backlight_off && !s_ask_count && !s_game_on) {
         if (s_idle_on) idle_wake();
         cn_open(false);

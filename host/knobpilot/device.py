@@ -66,6 +66,7 @@ class Device:
         self._key: Optional[bytes] = None
         self._tcp_fail_until = 0.0
         self._usb_hold_until = 0.0        # `knobpilot flash` borrows the serial port until then
+        self._hold_wireless: Optional[str] = None   # meanwhile: carry on over this link (a test)
         self._wrong_side_cb: Optional[Callable[[str], None]] = None
         # While on the cable: an authenticated wireless link kept warm (Wi-Fi socket or BLE connection,
         # whichever radio the knob is on), so pulling the cable switches over at once instead of waiting for
@@ -73,11 +74,20 @@ class Device:
         self._standby: Optional[tuple] = None
         self.standby_ready = False
 
-    def hold_usb(self, seconds: float) -> None:
+    def hold_usb(self, seconds: float, wireless: Optional[str] = None) -> None:
         """Let go of the USB port for `seconds` (0 = take it back now) so esptool can flash without the
-        daemon being stopped: a stopped daemon that nobody restarts is a knob that no longer just works."""
+        daemon being stopped: a stopped daemon that nobody restarts is a knob that no longer just works.
+        `wireless` "ble"/"wifi"/"any": meanwhile carry on over that link, as if the cable were out (a test of
+        the wireless links with the knob on the desk's cable)."""
+        self._hold_wireless = wireless if seconds and wireless in ("ble", "wifi", "any") else None
         self._usb_hold_until = time.monotonic() + max(0.0, min(float(seconds), 600.0))
         # The reader thread sees the hold within its 0.5 s read timeout and closes the port itself.
+
+    def _cable_back(self) -> bool:
+        """The cable is there to take over (not while a wireless test holds it)."""
+        if self.usb_held and self._hold_wireless:
+            return False
+        return bool(find_port()[0])
 
     @property
     def usb_held(self) -> bool:
@@ -143,10 +153,11 @@ class Device:
     def _run(self) -> None:
         last_warning = None
         while not self._stop.is_set():
-            if self.usb_held:
+            wl = self._hold_wireless if self.usb_held else None
+            if self.usb_held and not wl:
                 time.sleep(0.3)
                 continue
-            port, warning = find_port()
+            port, warning = find_port() if not wl else (None, None)
             if port:
                 last_warning = None
                 self._serial_session(port)
@@ -161,11 +172,11 @@ class Device:
                 elif sb:
                     self._close_sock(sb[0])
                 continue
-            found = self._ble_target()
+            found = self._ble_target() if wl != "wifi" else None
             if found:   # it advertises only while its radio is on Bluetooth: that is where it is now
                 self._ble_session(*found)
                 continue
-            addr = self._wifi_target()
+            addr = self._wifi_target() if wl != "ble" else None
             if addr:
                 self._tcp_session(addr)
                 continue
@@ -375,7 +386,7 @@ class Device:
             now = time.monotonic()
             if now - state["check"] > 1.5:
                 state["check"] = now
-                if find_port()[0]:
+                if self._cable_back():
                     log.info("knob plugged in: leaving Bluetooth for USB")
                     raise OSError("usb")
                 if self.ble.seen_after(t_up + 2.0, knob_id):   # advertising again: it restarted, our link is dead
@@ -481,7 +492,7 @@ class Device:
             now = time.monotonic()
             if now - state["check"] > 1.5:
                 state["check"] = now
-                if find_port()[0]:   # the cable came back: it wins
+                if self._cable_back():   # the cable came back: it wins
                     log.info("knob plugged in: leaving Wi-Fi for USB")
                     raise OSError("usb")
                 # A beacon means the knob restarted (style switch, crash, battery): it has no client, and our

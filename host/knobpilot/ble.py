@@ -201,7 +201,9 @@ class BleLink:
     def _heard(self, device: Any, adv: Any) -> None:
         if not is_knob(getattr(adv, "service_uuids", None)):
             return
-        knob_id = knob_id_from_name(getattr(adv, "local_name", None) or getattr(device, "name", None)) or device.address
+        knob_id = knob_id_from_name(getattr(adv, "local_name", None) or getattr(device, "name", None))
+        if not knob_id:   # the name comes with the scan response: the first advert may lack it
+            return
         now = time.monotonic()
         with self._lock:
             prev = self._seen.get(knob_id)

@@ -667,7 +667,7 @@ class Daemon:
                 return
             elif op == "usb_hold":   # `knobpilot flash`: let go of the serial port, then take it back
                 secs = float(req.get("s") or 0)
-                self.device.hold_usb(secs)
+                self.device.hold_usb(secs, req.get("wireless"))
                 for _ in range(30):   # the reader thread closes the port within its 0.5 s read timeout
                     if secs <= 0 or self.device.transport != "usb":
                         break
