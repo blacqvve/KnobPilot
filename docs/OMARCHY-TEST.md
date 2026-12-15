@@ -84,6 +84,6 @@ idle face (MangoHud CSV in `~/.cache/mangohud-logs`, set up by `scripts/setup-ma
 1. `git pull`, then restart the daemon (`launchctl kickstart -k gui/$(id -u)/com.knobpilot.daemon`).
    The serial-latency fix is host-only and applies on restart.
 2. The board already runs the new firmware (flashed from the home PC). Only if the Mac's knob is a
-   different board: stop the daemon, `~/esp/idfenv.sh idf.py -p <port> build flash`, bootstrap it again.
+   different board: `~/esp/idfenv.sh idf.py build`, then `host/.venv/bin/knobpilot flash` (the daemon keeps running).
    The new `sessions` (`u5`/`u7`/`ul`) and `stats` (`fps`) fields are optional, so old firmware ignores them.
 3. Nothing else: the Linux-only parts (Antigravity, MangoHud, `omarchy-osd`) are not used on macOS.
