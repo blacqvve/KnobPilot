@@ -304,6 +304,7 @@ static volatile bool s_ui_ready;   // host messages are ignored until the UI obj
 // wake ring (#29, connect.inc): what the code above it needs to know
 static bool s_cn_skipped;          // ring closed without a connection: badge on Home
 static bool cn_active(void);
+static void cn_open(bool wake);
 
 // home
 static lv_obj_t *s_vol_arc, *s_vol_lbl, *s_vol_unit, *s_time_lbl, *s_title_lbl, *s_artist_lbl, *s_play_btn_lbl;
@@ -3733,6 +3734,14 @@ static void link_timer_cb(lv_timer_t *t)
     if (!alive && was_alive) {
         lv_label_set_text(s_claude_status, "host disconnected");
     }
+    // No computer (and no cable): the connection ring says what is being retried, over the idle face too,
+    // and again when the screen comes back on. Skipped (tap, or 60 s without luck) it stays closed until
+    // the computer is back.
+    if (!alive && lv_tick_get() > 8000 && !proto_usb_alive() && !cn_active() && !s_cn_skipped &&
+        !s_backlight_off && !s_ask_count && !s_game_on) {
+        if (s_idle_on) idle_wake();
+        cn_open(false);
+    }
     was_alive = alive;
 }
 
@@ -4776,12 +4785,8 @@ void ui_knob_battery(int pct, bool ext, int ext_min)
 void ui_link_event(ui_link_event_t ev)
 {
     lvgl_port_lock(0);
-    // Computer gone (and not on the cable): the connection ring shows what is being retried and closes by
-    // itself once the computer's state is back. With the screen off nothing is opened; the wake does it.
-    if (s_ui_ready && !s_idle_on && ev == UI_LINK_LOST && !cn_active()) {
-        s_cn_woke = false;
-        cn_open(false);
-    } else if (s_ui_ready && !s_idle_on && !s_cn_woke && !cn_active() && ev == UI_LINK_WIFI) {
+    // Computer gone: link_timer_cb opens the connection ring.
+    if (s_ui_ready && !s_idle_on && !s_cn_woke && !cn_active() && ev == UI_LINK_WIFI) {
         toast_show_ms("Wi-Fi", "Connected to the computer", C_GREEN, 2500);
     }
     lvgl_port_unlock();
