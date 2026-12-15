@@ -33,10 +33,13 @@ static const char *TAG = "wifi";
 
 #define NVS_NS        "kplink"
 #define KEY_LEN       32
+#define MAX_HOSTS     8       // computers the knob remembers (link keys), slot 0 = most recently plugged in
+#define PROFILE_MAX   3072    // the host settings backup ("profile"), JSON as the daemon sent it
 #define LINE_MAX_TCP  4096
 #define AUTH_TIMEOUT_S 5
 #define IDLE_TIMEOUT_S 20     // host sends something every second or two; silence = dead peer
 #define GOT_IP_BIT    BIT0
+#define PREAUTH_BIT   0x10000u   // client_task notification flag: the socket passed authenticate() already
 
 #define MAX_NETS      5       // saved networks, slot 0 = most recently added/updated
 #define MAX_SCAN_RAW  40      // AP records read from one scan
@@ -52,8 +55,9 @@ static int s_cur = -1;                         // network the station is joined 
 static unsigned s_bad;                         // bit i: net i failed since the last successful join
 static bool s_started, s_has_creds, s_on_battery = true, s_inited;
 static volatile bool s_scan_req;
-static uint8_t s_key[KEY_LEN];
-static bool s_has_key;
+static uint8_t s_keys[MAX_HOSTS][KEY_LEN];    // every computer it was plugged into: each one may link over Wi-Fi
+static int s_nkeys;
+#define s_has_key (s_nkeys > 0)
 static char s_id[16];
 static volatile int s_client = -1;     // socket being served (authenticating or linked)
 static volatile bool s_linked;
@@ -111,8 +115,14 @@ static void load_settings(void)
             ESP_LOGI(TAG, "migrated the stored network \"%s\" to slot 0", s_nets[0].ssid);
         }
     }
-    size_t kl = KEY_LEN;
-    s_has_key = nvs_get_blob(h, "key", s_key, &kl) == ESP_OK && kl == KEY_LEN;
+    size_t kl = sizeof(s_keys);
+    if (nvs_get_blob(h, "keys", s_keys, &kl) == ESP_OK && kl % KEY_LEN == 0) {
+        s_nkeys = (int)(kl / KEY_LEN);
+    } else {
+        kl = KEY_LEN;   // older firmware kept one key: it becomes slot 0
+        s_nkeys = nvs_get_blob(h, "key", s_keys[0], &kl) == ESP_OK && kl == KEY_LEN ? 1 : 0;
+    }
+    ESP_LOGI(TAG, "%d paired computer(s)", s_nkeys);
     nvs_close(h);
     ESP_LOGI(TAG, "%d saved network(s)", s_nn);
 }
@@ -150,12 +160,12 @@ static bool from_hex(const char *s, uint8_t *out, size_t n)
 }
 
 // hex(HMAC-SHA256(key, prefix + nonce))
-static void hmac_hex(const char *prefix, const char *nonce, char out[65])
+static void hmac_hex(const uint8_t *key, const char *prefix, const char *nonce, char out[65])
 {
     char msg[96];
     snprintf(msg, sizeof(msg), "%s%s", prefix, nonce);
     uint8_t mac[32];
-    mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), s_key, KEY_LEN, (const uint8_t *)msg,
+    mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, KEY_LEN, (const uint8_t *)msg,
                     strlen(msg), mac);
     to_hex(mac, 32, out);
 }
@@ -175,6 +185,10 @@ static bool eq_const(const char *a, const char *b, size_t n)
 static RTC_NOINIT_ATTR struct { uint32_t magic; char ssid[33]; uint8_t bssid[6]; uint8_t channel; } s_last_ap;
 static volatile bool s_fast;      // joining that AP without a scan; a failure falls back to the scan at once
 static bool s_fast_used;          // one try per boot
+// connect_best() drops the current attempt before starting the next one; that disconnect comes back as an
+// event (reason 3/8/36) which must not arm the retry timer, or the timer aborts the new attempt 5 s later
+// and a slow network (enterprise-grade APs, roaming) never gets joined.
+static volatile int64_t s_self_leave_us;
 
 static void retry_cb(void *arg)
 {
@@ -187,8 +201,12 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         if (s_conn_task) xTaskNotifyGive(s_conn_task);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *e = data;
-        ESP_LOGW(TAG, "disconnected, reason %d", (int)e->reason);
         xEventGroupClearBits(s_ev, GOT_IP_BIT);
+        bool own = esp_timer_get_time() - s_self_leave_us < 1000 * 1000 &&
+                   (e->reason == WIFI_REASON_ASSOC_LEAVE || e->reason == WIFI_REASON_AUTH_LEAVE ||
+                    e->reason == WIFI_REASON_STA_LEAVING);
+        if (own) return;   // our own disconnect before the next attempt
+        ESP_LOGW(TAG, "disconnected, reason %d", (int)e->reason);
         // reason 8 = we asked for it (rescan, forget, scan job): the caller reconnects by itself
         if (s_fast && e->reason != WIFI_REASON_ASSOC_LEAVE) {
             s_fast = false;
@@ -298,6 +316,7 @@ static void connect_best(void)
     ensure_sync();
     if (!s_has_creds || !s_started) return;
     esp_timer_stop(s_retry);
+    s_self_leave_us = esp_timer_get_time();
     esp_wifi_disconnect();
     int fast = -1;
     xSemaphoreTake(s_mx, portMAX_DELAY);
@@ -328,6 +347,16 @@ static void connect_best(void)
                 best = i;
                 best_rssi = ap[j].rssi;
             }
+    }
+    if (best < 0 && fast < 0) {
+        // Every visible saved network failed once: try the strongest visible one again rather than one
+        // that is not here at all (a home network at the office only costs a scan and 5 s each time).
+        for (int i = 0; i < s_nn; i++)
+            for (int j = 0; j < na; j++)
+                if (strcmp((const char *)ap[j].ssid, s_nets[i].ssid) == 0 && ap[j].rssi > best_rssi) {
+                    best = i;
+                    best_rssi = ap[j].rssi;
+                }
     }
     if (best < 0) best = first;
     if (best < 0) best = 0;
@@ -552,16 +581,57 @@ void wifi_link_cmd(const cJSON *m)
     if (strcmp(t, "pair") == 0) {
         uint8_t k[KEY_LEN];
         if (!from_hex(cJSON_GetStringValue(cJSON_GetObjectItem(m, "key")), k, KEY_LEN)) return;
-        if (!s_has_key || memcmp(k, s_key, KEY_LEN) != 0) {   // the daemon sends it on every cable connect
+        // The daemon sends it on every cable connect. Move it to slot 0; a new one pushes out the oldest.
+        int at = s_nkeys < MAX_HOSTS ? s_nkeys : MAX_HOSTS - 1;
+        for (int i = 0; i < s_nkeys; i++)
+            if (memcmp(k, s_keys[i], KEY_LEN) == 0) { at = i; break; }
+        if (at != 0 || s_nkeys == 0) {
+            bool fresh = at >= s_nkeys || memcmp(k, s_keys[at], KEY_LEN) != 0;
+            memmove(s_keys[1], s_keys[0], (size_t)at * KEY_LEN);
+            memcpy(s_keys[0], k, KEY_LEN);
+            if (fresh && s_nkeys < MAX_HOSTS) s_nkeys++;
             if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return;
-            nvs_set_blob(h, "key", k, KEY_LEN);
+            nvs_set_blob(h, "keys", s_keys, (size_t)s_nkeys * KEY_LEN);
+            nvs_erase_key(h, "key");
             nvs_commit(h);
             nvs_close(h);
-            memcpy(s_key, k, KEY_LEN);
-            s_has_key = true;
-            ESP_LOGI(TAG, "paired with a new host key");
+            if (fresh) ESP_LOGI(TAG, "paired with a new computer (%d remembered)", s_nkeys);
         }
-        proto_sendf("pair", "\"ok\":1,\"id\":\"%s\"", s_id);
+        proto_sendf("pair", "\"ok\":1,\"id\":\"%s\",\"hosts\":%d", s_id, s_nkeys);
+        return;
+    }
+    if (strcmp(t, "profile") == 0) {
+        // The computer's settings travel with the knob: {put:{..},ts} stores them, {} reads them back.
+        const cJSON *put = cJSON_GetObjectItem(m, "put");
+        if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return;
+        if (cJSON_IsObject(put)) {
+            char *js = cJSON_PrintUnformatted(put);
+            double ts = cJSON_GetNumberValue(cJSON_GetObjectItem(m, "ts"));
+            bool ok = js && strlen(js) < PROFILE_MAX && ts > 0 &&
+                      nvs_set_str(h, "profile", js) == ESP_OK && nvs_set_i64(h, "prof_ts", (int64_t)ts) == ESP_OK &&
+                      nvs_commit(h) == ESP_OK;
+            free(js);
+            nvs_close(h);
+            proto_sendf("profile", "\"ok\":%d,\"ts\":%lld", ok, ok ? (long long)ts : 0LL);
+            return;
+        }
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "t", "profile");
+        int64_t ts = 0;
+        size_t l = 0;
+        char *js = NULL;
+        if (nvs_get_i64(h, "prof_ts", &ts) == ESP_OK && nvs_get_str(h, "profile", NULL, &l) == ESP_OK &&
+            l > 0 && (js = malloc(l)) && nvs_get_str(h, "profile", js, &l) == ESP_OK) {
+            cJSON *d = cJSON_Parse(js);
+            if (d) cJSON_AddItemToObject(o, "data", d);
+            else ts = 0;
+        } else {
+            ts = 0;
+        }
+        free(js);
+        nvs_close(h);
+        cJSON_AddNumberToObject(o, "ts", (double)ts);
+        proto_send(o);
         return;
     }
     // "wifi": {scan:1} scan (reply wifi_scan) | {off:1} forget all + Wi-Fi off | {forget:ssid} | {ssid,pass} add/update | {} status.
@@ -677,10 +747,15 @@ static bool authenticate(int fd)
     if (!m) return false;
     const char *h = cJSON_GetStringValue(cJSON_GetObjectItem(m, "h"));
     const char *hn = cJSON_GetStringValue(cJSON_GetObjectItem(m, "n"));
-    hmac_hex("host:", nonce, want);
-    bool ok = h && hn && strlen(hn) == 32 && eq_const(h, want, 64);
+    // Any remembered computer may link: find the key whose proof matches.
+    int who = -1;
+    for (int i = 0; h && hn && strlen(hn) == 32 && i < s_nkeys && who < 0; i++) {
+        hmac_hex(s_keys[i], "host:", nonce, want);
+        if (eq_const(h, want, 64)) who = i;
+    }
+    bool ok = who >= 0;
     if (ok) {
-        hmac_hex("knob:", hn, mine);
+        hmac_hex(s_keys[who], "knob:", hn, mine);
         snprintf(line, sizeof(line), "{\"t\":\"auth_ok\",\"h\":\"%s\"}", mine);
         ok = send_line(fd, line);
     }
@@ -694,7 +769,9 @@ static void client_task(void *arg)
     char *buf = malloc(LINE_MAX_TCP);   // PSRAM (bigger than the internal-only threshold)
     uint8_t chunk[512];
     for (;;) {
-        int fd = (int)ulTaskNotifyTake(pdTRUE, portMAX_DELAY) - 1;
+        uint32_t v = ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        bool preauth = v & PREAUTH_BIT;   // the server task already ran the challenge
+        int fd = (int)(v & ~PREAUTH_BIT) - 1;
         if (fd < 0) continue;
         s_client = fd;
         int one = 1;
@@ -702,7 +779,7 @@ static void client_task(void *arg)
         setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
         set_timeout(fd, SO_RCVTIMEO, AUTH_TIMEOUT_S);
         set_timeout(fd, SO_SNDTIMEO, 1);
-        if (!s_has_key || !buf || proto_usb_alive() || !authenticate(fd)) {
+        if (!s_has_key || !buf || (!preauth && !authenticate(fd))) {   // also while on the cable: a standby link
             ESP_LOGW(TAG, "client refused");
             goto done;
         }
@@ -747,7 +824,7 @@ static void beacon(int udp)
     sendto(udp, msg, n, 0, (struct sockaddr *)&to, sizeof(to));
 }
 
-static bool beacon_wanted(void) { return s_client < 0 && s_has_key && s_has_creds && !proto_usb_alive(); }
+static bool beacon_wanted(void) { return s_client < 0 && s_has_key && s_has_creds; }
 
 static void server_task(void *arg)
 {
@@ -788,18 +865,31 @@ static void server_task(void *arg)
             if (r < 0) break;
             int fd = accept(ls, NULL, NULL);
             if (fd < 0) continue;
-            if (proto_usb_alive() || !s_has_key) {   // the cable wins; unpaired knobs talk to nobody
+            if (!s_has_key) {   // unpaired knobs talk to nobody
                 close(fd);
                 continue;
             }
-            // A new connection replaces the old one (the daemon reconnects after it lost the link).
+            // A new connection replaces the old one (the daemon reconnects after it lost the link), but only
+            // once it proved it holds a key: another computer's daemon that heard our beacon must not
+            // knock the linked (or standby) host off.
+            bool preauth = false;
+            if (s_client >= 0) {
+                set_timeout(fd, SO_RCVTIMEO, AUTH_TIMEOUT_S);
+                set_timeout(fd, SO_SNDTIMEO, 1);
+                if (!authenticate(fd)) {
+                    ESP_LOGW(TAG, "client refused");
+                    close(fd);
+                    continue;
+                }
+                preauth = true;
+            }
             wifi_link_kick();
             for (int i = 0; i < 50 && s_client >= 0; i++) vTaskDelay(pdMS_TO_TICKS(20));
             if (s_client >= 0) {
                 close(fd);
                 continue;
             }
-            xTaskNotify(s_cli_task, (uint32_t)(fd + 1), eSetValueWithOverwrite);
+            xTaskNotify(s_cli_task, (uint32_t)(fd + 1) | (preauth ? PREAUTH_BIT : 0), eSetValueWithOverwrite);
         }
         close(ls);
         close(udp);

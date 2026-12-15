@@ -11,7 +11,8 @@ Lines that do not start with `{` (ROM boot text) are ignored by the host. Firmwa
 | `hello` | `name`? | knob replies `hello` (and `theme_mode`); `name` is the computer's host name, shown while it syncs after a wake |
 | `connect` | | debug: show the wake-from-sleep connection ring (below) |
 | `ping` | | knob replies `pong` with `bat_mv` |
-| `pair` | `key` 64 hex chars | **USB only.** This computer's Wi-Fi link key (`~/.knobpilot/link.key`). The daemon sends it on every cable connect; the knob keeps the last one in NVS and replies `pair` `ok`, `id` |
+| `pair` | `key` 64 hex chars | **USB only.** This computer's Wi-Fi link key (`~/.knobpilot/link.key`). The daemon sends it on every cable connect; the knob keeps the last 8 computers' keys in NVS (slot 0 = most recently plugged in; one key from older firmware becomes slot 0) and replies `pair` `ok`, `id`, `hosts` (keys kept) |
+| `profile` | `put` {..}, `ts` epoch s · or nothing | **USB only.** The daemon's settings travel with the knob (host/knobpilot/autosetup.py): `put` stores them (at most 3 KB of JSON, NVS) and replies `profile` `ok`, `ts`; nothing replies `profile` `ts` (0 = none stored), `data`. Content: `{"v":1,"common":{config keys that differ from the defaults},"plat":{"darwin"\|"linux":{notifications}}}`; never secrets. On every cable connect the daemon reads it, then takes it (a computer with no changes of its own, or an older local copy; the old file stays as config.json.bak) or writes its own back |
 | `wifi` | `ssid`, `pass` · or `forget` (ssid) · or `off` 1 · or `scan` 1 · or nothing | **USB only** (refused over TCP, so listing is USB-only too; the daemon caches the last `nets` list for the Wi-Fi case). The knob keeps up to 5 networks (slot 0 = newest). `ssid`+`pass`: add, or update the password of a saved ssid; either way it moves to the front and the knob reconnects. `forget`: remove that one network. `off` 1: **forget all networks and turn Wi-Fi off** (unchanged meaning). Nothing: just report. Reply `wifi`: `state` off/connecting/up/linked, `nets` `[{ssid, cur?:true}]` (`cur` = the network joined or being joined; never passwords), `ssid` (current, else first saved; kept for older hosts), `ip`, `rssi`, `id`, `paired`. `scan` 1: reply `wifi_scan` instead (below) |
 | `wifi_scan` | `aps` `[{ssid, rssi, auth, saved?:true}]`, `err` on failure | Reply to `wifi` `scan`. Works while joined (the link is untouched), while connecting or with Wi-Fi off (the radio is raised just for the scan, same RAM guard). Hidden SSIDs dropped, one entry per SSID (strongest), sorted by `rssi`, max 20. `auth` open/wep/wpa/wpa2/wpa3/enterprise/other. Takes 2-4 s |
 | `state` | `vol` 0-100, `muted`, `time` "HH:MM", `title`, `artist`, `playing` | Home page |
@@ -128,10 +129,13 @@ it can see; if the scan finds none it tries them in saved order, and after a fai
 way (a network that just failed is skipped until all have failed). A knob flashed before this existed has one network
 in the old `ssid`/`pass` NVS keys; it is moved to slot 0 on first boot.
 
-**The cable wins.** As soon as a line arrives over USB the knob drops the TCP client, ignores TCP lines, stops the
-beacon and refuses new connections; the daemon likewise prefers the serial port and leaves Wi-Fi the moment the
-knob shows up on USB. When the cable host goes quiet (6 s) the beacon resumes and the daemon reconnects over
-Wi-Fi. One event never travels on both links. Firmware `log` lines stay on USB.
+**The cable wins, Wi-Fi stands by.** While a host talks over USB the knob sends nothing over TCP and ignores TCP
+lines, but it keeps (and accepts) an authenticated TCP client: the daemon opens one while on the cable and keeps it
+warm with `{"t":"ping"}` every 5 s ("Wi-Fi standby ready" in its log). USB counts as alive only while the cable is
+plugged (USB start-of-frame) and a line arrived in the last 6 s, so pulling the cable hands over at once: the
+daemon carries on over the standby socket (sends `hello`, the knob answers on TCP). One event never travels on
+both links. Firmware `log` lines stay on USB. A new TCP connection replaces a linked client only after it passed
+the handshake, so another computer's daemon hearing the beacon cannot knock the standby off.
 
 **Handshake** (every TCP connection, before any line reaches the UI; `key` = the paired 32-byte key):
 
@@ -143,8 +147,8 @@ knob → {"t":"auth_ok","h":hex(HMAC-SHA256(key,"knob:"+n_host))}
 
 Wrong proof on either side closes the socket. `pair` and `wifi` are refused over TCP, so a LAN peer can neither
 drive the knob nor pose as it (approval answers ride on this link). The traffic itself is not encrypted: it carries
-notification text and song titles, keep the knob on a network you trust. Only the last computer that paired over
-USB can link over Wi-Fi.
+notification text and song titles, keep the knob on a network you trust. Any of the last 8 computers that paired over
+USB can link over Wi-Fi (the knob tries each kept key against the host's proof).
 
 **Battery.** `BATT_ADC` (GPIO1, 10k/10k) halves the board's 5V rail (schematic R62/R63): measured about 4.7 V on
 the cable; on the battery it is expected to be the cell voltage (3.3-4.2 V). Not measured on battery yet: if it still

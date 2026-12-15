@@ -45,12 +45,26 @@ def short_device_name(name: str) -> str:
     return words[0][:8] if words else name[:8]
 
 
+
+def _desktop_alert(text: str) -> None:
+    """A desktop notification (best effort): problems the user has to fix by hand, like the plug's side."""
+    import subprocess
+    import sys
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["osascript", "-e", f"display notification {json.dumps(text)} with title \"KnobPilot\""])
+        else:
+            subprocess.Popen(["notify-send", "KnobPilot", text])
+    except OSError:
+        pass
+
 class Daemon:
     def __init__(self) -> None:
         self.cfg = config_mod.load()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.device = Device(on_message=self._from_device_thread, on_connect=self._on_connect_thread,
                              wifi=bool(self.cfg.get("wifi", True)), knob_host=str(self.cfg.get("knob_host", "")))
+        self.device._wrong_side_cb = _desktop_alert   # plug the wrong way round: say so on screen, not just in the log
         from .ports.ha import HAPort   # port: Home Assistant + printer, polls only while its page is visible
         self.ha = HAPort(self.cfg, lambda msg: self.device.send(msg), self._run)
         from .battery_log import BatteryLog   # history + drain report (#19)
@@ -61,6 +75,9 @@ class Daemon:
         self.knob_bat: dict = {}           # last {"t":"bat"} from the knob: mv, pct, ext, link (#18)
         self._wifi_fut: Optional[asyncio.Future] = None
         self._wifi_want = "wifi"           # reply type the pending _wifi_cmd waits for
+        self._profile_fut: Optional[asyncio.Future] = None
+        self._auto_wifi_tried: set[str] = set()
+        self._pnp_task: Optional[asyncio.Future] = None
         self._pages_fut: Optional[asyncio.Future] = None
         self.wifi_nets: Optional[dict] = wifi_cache.load()   # {"nets": [...], "ts": epoch} last seen over USB
         self.stats = Stats()
@@ -158,7 +175,12 @@ class Daemon:
                 battery_log.write_external(m)
             if m.get("ip"):
                 self.device.remember_ip(str(m["ip"]))
+        elif t == "profile":
+            if self._profile_fut and not self._profile_fut.done():
+                self._profile_fut.set_result(m)
         elif t in ("wifi", "wifi_scan"):
+            if t == "wifi" and m.get("ip"):
+                self.device.remember_ip(str(m["ip"]))
             if t == "wifi" and isinstance(m.get("nets"), list) and self.device.transport == "usb":
                 self.wifi_nets = wifi_cache.save(m["nets"])
             if self._wifi_fut and not self._wifi_fut.done() and t == self._wifi_want:
@@ -180,6 +202,8 @@ class Daemon:
                 # The pair message sent at connect often arrives while the knob is still booting (opening the
                 # serial port can reset it) and is lost: say it again now that the knob is ready.
                 self.device.send({"t": "pair", "key": self.device.key.hex()})
+                if not self._pnp_task or self._pnp_task.done():
+                    self._pnp_task = asyncio.ensure_future(self._plug_and_play())
             self._sync_knob()
             if self._pwr_every:   # a rebooted knob forgot that analysis was on
                 self.device.send({"t": "pwr", "on": 1, "s": self._pwr_every})
@@ -624,8 +648,20 @@ class Daemon:
                 writer.write((json.dumps(await self._pages_cmd(req.get("off"))) + "\n").encode())
                 await writer.drain()
                 return
+            elif op == "usb_hold":   # `knobpilot flash`: let go of the serial port, then take it back
+                secs = float(req.get("s") or 0)
+                self.device.hold_usb(secs)
+                for _ in range(30):   # the reader thread closes the port within its 0.5 s read timeout
+                    if secs <= 0 or self.device.transport != "usb":
+                        break
+                    await asyncio.sleep(0.1)
+                writer.write((json.dumps({"ok": secs <= 0 or self.device.transport != "usb"}) + "\n").encode())
+                await writer.drain()
+                return
             elif op == "apply_config":
                 self.apply_config()
+                if self.device.transport == "usb":
+                    asyncio.ensure_future(self._profile_sync())
             elif op in ("secret", "test", "hub_import"):
                 from .ports.settings_logic import settings_request
                 writer.write((json.dumps(await self._run(settings_request, req)) + "\n").encode())
@@ -672,6 +708,73 @@ class Daemon:
         except asyncio.TimeoutError:
             return {"ok": False, "error": "no answer from the knob (old firmware?)"}
         return {"ok": True, "pages": [{"name": n, "title": title, "on": bool(on)} for n, title, on in r.get("items", [])]}
+
+    # ---------- plug and play (autosetup.py) ----------
+    async def _plug_and_play(self) -> None:
+        """On every cable connect: swap settings with the knob, then give it a Wi-Fi network if it has none."""
+        try:
+            await asyncio.sleep(1.0)
+            await self._profile_sync()
+            await asyncio.sleep(8.0)   # a knob that knows a network here joins it within a few seconds
+            await self._auto_wifi()
+        except Exception:
+            log.exception("plug and play failed")
+
+    async def _profile_sync(self) -> None:
+        from . import autosetup
+        if self.device.transport != "usb":
+            return
+        self._profile_fut = self.loop.create_future()
+        self.device.send({"t": "profile"})
+        try:
+            r = await asyncio.wait_for(self._profile_fut, timeout=4)
+        except asyncio.TimeoutError:
+            return   # old firmware
+        knob_ts = int(r.get("ts") or 0)
+        what = autosetup.decide(knob_ts)
+        if what == "pull":
+            if autosetup.apply_profile(r.get("data") or {}):
+                log.info("settings taken from the knob (old ones in config.json.bak)")
+                self.apply_config()
+                self.loop.call_later(0.5, lambda: self._push_theme(force=True))
+            autosetup.mark_synced(knob_ts)
+        elif what == "push":
+            ts = autosetup.now_ts()
+            self._profile_fut = self.loop.create_future()
+            self.device.send({"t": "profile", "put": autosetup.build_profile(r.get("data")), "ts": ts})
+            try:
+                ok = (await asyncio.wait_for(self._profile_fut, timeout=4)).get("ok")
+            except asyncio.TimeoutError:
+                ok = False
+            if ok:
+                autosetup.mark_synced(ts)
+                log.info("settings saved on the knob")
+            else:
+                log.warning("could not save the settings on the knob")
+
+    async def _auto_wifi(self) -> None:
+        from . import autosetup
+        if self.device.transport != "usb" or not self.cfg.get("wifi", True):
+            return
+        st = await self._wifi_cmd({})
+        if not st.get("ok") or st.get("ip"):
+            return   # joined already (or the knob cannot say)
+        saved = [n.get("ssid") for n in st.get("nets") or []]
+        known = await self.loop.run_in_executor(None, autosetup.known_networks)
+        if any(s in known for s in saved):
+            return   # it already has this place's network and is joining it: a scan now would only break that
+        scan =await self._wifi_cmd({"scan": 1})
+        ssid = autosetup.pick_network(saved, scan.get("aps") or [], self._auto_wifi_tried) if scan.get("ok") else None
+        if not ssid:
+            return
+        self._auto_wifi_tried.add(ssid)
+        password = await self.loop.run_in_executor(None, autosetup.wifi_password, ssid)
+        if password is None:
+            self._auto_wifi_tried.discard(ssid)   # the Keychain prompt was denied or ignored: ask again next plug-in
+            log.warning("knob is off Wi-Fi; %s is known here but its password could not be read", ssid)
+            return
+        r = await self._wifi_cmd({"ssid": ssid, "pass": password})
+        log.info("gave the knob this computer's Wi-Fi %s: %s", ssid, "ok" if r.get("ok") else r.get("error"))
 
     async def _wifi_cmd(self, msg: dict) -> dict:
         """Wi-Fi settings go to the knob over the cable only (it ignores them over the air). Without the

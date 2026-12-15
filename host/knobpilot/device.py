@@ -58,6 +58,22 @@ class Device:
         self.beacons = link.BeaconListener()
         self._key: Optional[bytes] = None
         self._tcp_fail_until = 0.0
+        self._usb_hold_until = 0.0        # `knobpilot flash` borrows the serial port until then
+        self._wrong_side_cb: Optional[Callable[[str], None]] = None
+        # While on the cable: an authenticated Wi-Fi socket kept warm, so pulling the cable switches over at
+        # once instead of waiting for a beacon and a new handshake. (socket, knob_id, addr) or None.
+        self._standby: Optional[tuple[socket.socket, str, tuple[str, int]]] = None
+        self.standby_ready = False
+
+    def hold_usb(self, seconds: float) -> None:
+        """Let go of the USB port for `seconds` (0 = take it back now) so esptool can flash without the
+        daemon being stopped: a stopped daemon that nobody restarts is a knob that no longer just works."""
+        self._usb_hold_until = time.monotonic() + max(0.0, min(float(seconds), 600.0))
+        # The reader thread sees the hold within its 0.5 s read timeout and closes the port itself.
+
+    @property
+    def usb_held(self) -> bool:
+        return time.monotonic() < self._usb_hold_until
 
     def start(self) -> None:
         if self.wifi:
@@ -117,10 +133,20 @@ class Device:
     def _run(self) -> None:
         last_warning = None
         while not self._stop.is_set():
+            if self.usb_held:
+                time.sleep(0.3)
+                continue
             port, warning = find_port()
             if port:
                 last_warning = None
                 self._serial_session(port)
+                sb, self._standby = self._standby, None
+                self.standby_ready = False
+                if sb and not self.usb_held and not find_port()[0]:
+                    log.info("cable out: carrying on over the standby Wi-Fi link")
+                    self._tcp_session(sb[2], ready=sb)
+                elif sb:
+                    self._close_sock(sb[0])
                 continue
             addr = self._wifi_target()
             if addr:
@@ -128,6 +154,8 @@ class Device:
                 continue
             if warning and warning != last_warning:
                 log.warning(warning)
+                if self._wrong_side_cb:
+                    self._wrong_side_cb(warning)
             last_warning = warning
             self.beacons.arrived.wait(1.5)
 
@@ -150,17 +178,93 @@ class Device:
             return
         self._attach(ser, "usb", port)
         log.info("connected on %s (USB)", port)
+        standby_stop = threading.Event()
+        standby = threading.Thread(target=self._standby_run, args=(standby_stop,), name="standby", daemon=True)
+        standby.start()
         # Pair over the cable: the knob only accepts Wi-Fi hosts that prove they hold this key.
         self.send({"t": "pair", "key": self.key.hex()})
         self._on_connect()
 
         def read() -> bytes:
+            if self.usb_held:
+                raise OSError("usb held for flashing")
             return ser.read(ser.in_waiting or 1)
 
         self._read_loop(read, on_raw=lambda text: self._check_download(ser, text))
         with self._lock:
             self._close()
-        time.sleep(1.0)
+        standby_stop.set()
+        standby.join(timeout=3)
+        if not self._standby:
+            time.sleep(1.0)
+
+    # ---------- Wi-Fi standby while on the cable ----------
+    @staticmethod
+    def _close_sock(sock: socket.socket) -> None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        sock.close()
+
+    def _standby_target(self) -> Optional[tuple[str, int]]:
+        if not self.wifi:
+            return None
+        if self.knob_host:
+            host, _, p = self.knob_host.partition(":")
+            return host, int(p or link.TCP_PORT)
+        addr = self.beacons.latest()
+        if addr:
+            return addr
+        ip = self.remembered_ip()
+        return (ip, link.TCP_PORT) if ip else None
+
+    def _standby_run(self, stop: threading.Event) -> None:
+        """Keeps an authenticated socket to the knob while it is on USB. The knob ignores what arrives on it
+        while the cable is in, but the pings keep both ends' idle timeouts from closing it."""
+        wait = 3.0
+        while not stop.wait(wait) and not self._stop.is_set():
+            sb = self._standby
+            if sb:
+                sock = sb[0]
+                try:
+                    while select.select([sock], [], [], 0)[0]:   # drain; the knob sends nothing while on USB
+                        if not sock.recv(4096):
+                            raise OSError("closed")
+                    sock.sendall(b'{"t":"ping"}\n')
+                    wait = 5.0
+                    continue
+                except OSError as e:
+                    log.info("Wi-Fi standby lost (%s)", e)
+                    self._standby = None
+                    self.standby_ready = False
+                    self._close_sock(sock)
+            addr = self._standby_target()
+            if not addr or self.usb_held:
+                wait = 5.0
+                continue
+            try:
+                sock = socket.create_connection(addr, timeout=1.5)
+            except OSError:
+                wait = 10.0
+                continue
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            buf = bytearray()
+            knob_id = link.handshake(sock, self.key, buf)
+            if not knob_id or stop.is_set():
+                # Old firmware refuses Wi-Fi while the cable is in: try again much later.
+                self._close_sock(sock)
+                wait = 60.0
+                continue
+            sock.settimeout(15)
+            self._standby = (sock, knob_id, addr)
+            self.standby_ready = True
+            log.info("Wi-Fi standby ready (%s at %s:%d): pulling the cable switches over at once", knob_id, *addr)
+            wait = 5.0
+        if stop.is_set() and self._standby and (self.usb_held or self._stop.is_set()):
+            sb, self._standby = self._standby, None
+            self._close_sock(sb[0])
 
     _last_rescue = 0.0
 
@@ -216,7 +320,16 @@ class Device:
             except OSError:
                 pass
 
-    def _tcp_session(self, addr: tuple[str, int]) -> None:
+    def _tcp_session(self, addr: tuple[str, int], ready: Optional[tuple] = None) -> None:
+        if ready:   # the standby socket: already authenticated
+            sock, knob_id, _ = ready
+            self.knob_id = knob_id
+            self._refused = 0
+            self._attach(sock, "wifi", f"{addr[0]}:{addr[1]}")
+            log.info("connected to %s at %s:%d (Wi-Fi)", knob_id, *addr)
+            self._on_connect()
+            self._tcp_loop(sock, addr, b"")
+            return
         try:
             sock = socket.create_connection(addr, timeout=1.5)
         except OSError as e:
@@ -246,8 +359,11 @@ class Device:
         self._attach(sock, "wifi", f"{addr[0]}:{addr[1]}")
         log.info("connected to %s at %s:%d (Wi-Fi)", knob_id, *addr)
         self._on_connect()
+        self._tcp_loop(sock, addr, bytes(buf))
+
+    def _tcp_loop(self, sock: socket.socket, addr: tuple[str, int], pending: bytes) -> None:
         t_up = time.monotonic()
-        state = {"check": t_up, "rx": t_up, "pending": bytes(buf)}
+        state = {"check": t_up, "rx": t_up, "pending": pending}
 
         def read() -> bytes:
             if state["pending"]:

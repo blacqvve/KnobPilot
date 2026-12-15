@@ -25,8 +25,9 @@
 // Two links carry the same newline-delimited JSON (#18): the USB cable (USB-Serial-JTAG) and an
 // authenticated TCP socket over Wi-Fi (wifi_link.c). Reader tasks hand complete lines to one dispatcher
 // task, so message handlers always run on the same (big-stack) task whatever the link.
-// The cable wins: while the host talks over USB the TCP client is dropped and its lines are ignored,
-// so one event never goes out twice (a doubled "enc" is a doubled volume step).
+// The cable wins: while the host talks over USB the TCP client stays linked as a standby (the daemon
+// keeps it warm with pings) but its lines are ignored and nothing is sent to it, so one event never goes
+// out twice (a doubled "enc" is a doubled volume step). Pull the cable and the standby carries on at once.
 typedef struct {
     char *line;
     uint8_t src;
@@ -40,7 +41,9 @@ static volatile int s_tcp_fd = -1;   // authenticated client, -1 = none
 
 static bool recent(int64_t t) { return t && (esp_timer_get_time() - t) < HOST_TIMEOUT_US; }
 bool proto_host_alive(void) { return recent(s_last_rx_us); }
-bool proto_usb_alive(void) { return recent(s_last_usb_us); }
+// Pulling the cable ends USB at once (no start-of-frame packets): the standby Wi-Fi link takes over
+// without waiting out the 6 s host timeout.
+bool proto_usb_alive(void) { return recent(s_last_usb_us) && usb_serial_jtag_is_connected(); }
 
 bool proto_usb_plugged(void) { return usb_serial_jtag_is_connected(); }
 
@@ -165,20 +168,15 @@ static void dispatch_task(void *arg)
         if (!msg) continue;
         int64_t now = esp_timer_get_time();
         if (it.src == SRC_USB) {
-            bool was_usb = proto_usb_alive();
             s_last_usb_us = now;
-            if (!was_usb && s_tcp_fd >= 0) {
-                ESP_LOGI("proto", "host on USB: dropping the Wi-Fi link");
-                wifi_link_kick();
-            }
         } else if (proto_usb_alive()) {
             cJSON_Delete(msg);   // the cable wins
             continue;
         }
         s_last_rx_us = now;
         const char *t = cJSON_GetStringValue(cJSON_GetObjectItem(msg, "t"));
-        if (t && (strcmp(t, "wifi") == 0 || strcmp(t, "pair") == 0)) {
-            // Credentials and the link key are only ever accepted over the cable.
+        if (t && (strcmp(t, "wifi") == 0 || strcmp(t, "pair") == 0 || strcmp(t, "profile") == 0)) {
+            // Credentials, the link key and the settings backup only ever go over the cable.
             if (it.src == SRC_USB) wifi_link_cmd(msg);
         } else if (s_cb) {
             s_cb(msg);

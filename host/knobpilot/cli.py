@@ -471,6 +471,86 @@ def cmd_test(args) -> None:
         print("sent")
 
 
+def _ensure_daemon() -> bool:
+    """Starts the service if it is installed but not running (an earlier `launchctl bootout` for flashing
+    that nobody undid). Returns True once the daemon answers."""
+    import subprocess
+
+    from .hooks import _request
+
+    if _request({"op": "status"}, wait_reply=True, timeout=2):
+        return True
+    if sys.platform == "darwin":
+        if not LAUNCH_PLIST.exists():
+            return False
+        subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(LAUNCH_PLIST)], capture_output=True)
+        subprocess.run(["launchctl", "kickstart", f"gui/{os.getuid()}/{LAUNCH_LABEL}"], capture_output=True)
+    else:
+        if not SYSTEMD_UNIT.exists():
+            return False
+        subprocess.run(["systemctl", "--user", "start", "knobpilot.service"], capture_output=True)
+    for _ in range(20):
+        time.sleep(0.5)
+        if _request({"op": "status"}, wait_reply=True, timeout=2):
+            print("daemon was not running: started it")
+            return True
+    return False
+
+
+def _esptool_python() -> str | None:
+    """A Python that has esptool: this one, $IDF_PYTHON_ENV_PATH, or an ESP-IDF env under ~/.espressif."""
+    import subprocess
+
+    cands = [sys.executable]
+    if os.environ.get("IDF_PYTHON_ENV_PATH"):
+        cands.append(os.path.join(os.environ["IDF_PYTHON_ENV_PATH"], "bin", "python"))
+    cands += sorted(str(p) for p in (Path.home() / ".espressif" / "python_env").glob("*/bin/python"))[::-1]
+    for py in cands:
+        if os.path.exists(py) and subprocess.run([py, "-c", "import esptool"], capture_output=True).returncode == 0:
+            return py
+    return None
+
+
+def cmd_flash(args) -> None:
+    """Flashes firmware/build onto the plugged-in knob while the daemon keeps running: the daemon lends
+    the serial port and takes it back afterwards (no `launchctl bootout` / `systemctl stop` needed)."""
+    import subprocess
+
+    from .device import find_port
+    from .hooks import _request
+
+    build = Path(args.build or Path(__file__).resolve().parents[2] / "firmware" / "build")
+    if not (build / "flash_args").exists():
+        sys.exit(f"no {build / 'flash_args'}: build the firmware first (idf.py build)")
+    py = _esptool_python()
+    if not py:
+        sys.exit("esptool not found (install ESP-IDF or `pip install esptool`)")
+    up = _ensure_daemon()
+    if up and not (_request({"op": "usb_hold", "s": 300}, wait_reply=True, timeout=6) or {}).get("ok"):
+        sys.exit("the daemon did not let go of the USB port")
+    rc = 1
+    try:
+        port, warning = find_port()
+        for _ in range(20):
+            if port:
+                break
+            time.sleep(0.5)
+            port, warning = find_port()
+        if not port:
+            sys.exit(warning or "knob not found on USB: plug the cable in")
+        rc = subprocess.run([py, "-m", "esptool", "--chip", "esp32s3", "-p", port, "-b", "460800",
+                             "--before", "default_reset", "--after", "hard_reset", "write_flash", "@flash_args"],
+                            cwd=build).returncode
+    finally:
+        if up:
+            _request({"op": "usb_hold", "s": 0}, wait_reply=True, timeout=6)
+        elif not _ensure_daemon():
+            print("note: daemon not installed (knobpilot install-service); the knob will not pair by itself")
+    if rc:
+        sys.exit(f"esptool failed ({rc})")
+    print(f"flashed {build.parent.name} on {port}; daemon {'kept running' if up else 'started'}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="knobpilot")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -517,6 +597,11 @@ def main() -> None:
     h = sub.add_parser("ha", help="Home Assistant: set-token (hidden prompt, stored in the Keychain) or status")
     h.add_argument("action", choices=["set-token", "status"], nargs="?", default="status")
     h.set_defaults(fn=cmd_ha)
+    fl = sub.add_parser("flash", help="flash firmware/build onto the plugged-in knob; the daemon keeps running")
+    fl.add_argument("--build", help="build directory (default: the repo's firmware/build)")
+    fl.set_defaults(fn=cmd_flash)
+    sub.add_parser("ensure", help="start the daemon service if it is installed but not running").set_defaults(
+        fn=lambda a: sys.exit(0 if _ensure_daemon() else "daemon not running and not installed"))
     t = sub.add_parser("test", help="send a fake approval or notification to the knob")
     t.add_argument("what", choices=["ask", "notify"])
     t.set_defaults(fn=cmd_test)
