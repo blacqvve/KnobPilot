@@ -65,7 +65,7 @@ def macos_bluetooth_ok(pid: Optional[int] = None) -> tuple[bool, str]:
             return False, f"{app.name} has no readable Info.plist"
         if info.get("NSBluetoothAlwaysUsageDescription"):
             return True, app.name
-        return False, f"{app.name} does not declare Bluetooth use (run `knobpilot install-service` to rebuild KnobPilot.app)"
+        return False, f"{app.name} does not declare Bluetooth use (run `knobpilot install-service` to rebuild /Applications/KnobPilot.app)"
     return False, "not started from an app"
 
 

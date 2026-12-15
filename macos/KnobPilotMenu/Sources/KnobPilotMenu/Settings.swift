@@ -84,11 +84,11 @@ private struct GeneralPane: View {
                     Button("Open Accessibility Settings") { SystemPane.open(.accessibility) }
                     Button("Open Full Disk Access Settings") { SystemPane.open(.fullDisk) }
                 }
-                Text("The knob presses media keys and moves the mouse through Accessibility, and notification mirroring reads the Notification Center database (Full Disk Access, which macOS does not let an app check). Both permissions belong to /Applications/KnobPilot.app, the daemon's launcher, not to this menu app. Full Disk Access applies after a daemon restart.")
+                Text("The knob presses media keys and moves the mouse through Accessibility, and notification mirroring reads the Notification Center database (Full Disk Access, which macOS does not let an app check). Both permissions belong to /Applications/KnobPilot.app, which also runs the daemon. Full Disk Access applies after a daemon restart.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section("Startup") {
-                Toggle("Open KnobPilot Menu at login", isOn: Binding(get: { login }, set: { login = $0; LoginItem.set($0); login = LoginItem.enabled }))
+                Toggle("Open KnobPilot at login", isOn: Binding(get: { login }, set: { login = $0; LoginItem.set($0); login = LoginItem.enabled }))
                 Text("Login item: \(LoginItem.statusText)").font(.callout).foregroundStyle(.secondary)
                 if LoginItem.statusText.hasPrefix("Waiting") { Button("Open Login Items Settings") { LoginItem.openSystemSettings() } }
                 LabeledContent("Daemon agent", value: agentText)

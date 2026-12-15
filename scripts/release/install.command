@@ -31,18 +31,18 @@ mkdir -p "$KP_HOME"
 "$VENV/bin/python" -m pip install --upgrade "$WHEEL" || die "pip install failed (network needed to fetch dependencies)."
 "$VENV/bin/knobpilot" --help >/dev/null || die "knobpilot does not start."
 
-say "Installing the apps"
+say "Installing the app"
 mkdir -p "$APPS_DST" "$USER_APPS"
 if [ -z "$DRY" ]; then
-  osascript -e 'tell application id "com.knobpilot.menu" to quit' >/dev/null 2>&1 || true
-  pkill -x KnobPilotMenu 2>/dev/null || true
+  osascript -e 'tell application id "com.knobpilot.daemon" to quit' >/dev/null 2>&1 || true
+  osascript -e 'tell application id "com.knobpilot.menu" to quit' >/dev/null 2>&1 || true   # old separate menu app
+  pkill -x KnobPilot 2>/dev/null || true; pkill -x KnobPilotMenu 2>/dev/null || true
   launchctl bootout "gui/$(id -u)/com.knobpilot.daemon" >/dev/null 2>&1 || true
   sleep 1
 fi
-rm -rf "$APPS_DST/KnobPilot.app" "$USER_APPS/KnobPilot Menu.app"
+rm -rf "$APPS_DST/KnobPilot.app" "$USER_APPS/KnobPilot Menu.app"   # the old menu app is merged into KnobPilot.app
 ditto "$HERE/KnobPilot.app" "$APPS_DST/KnobPilot.app" || die "Could not copy KnobPilot.app to $APPS_DST (permissions?)."
-ditto "$HERE/KnobPilot Menu.app" "$USER_APPS/KnobPilot Menu.app" || die "Could not copy the menu app."
-xattr -dr com.apple.quarantine "$APPS_DST/KnobPilot.app" "$USER_APPS/KnobPilot Menu.app" 2>/dev/null || true
+xattr -dr com.apple.quarantine "$APPS_DST/KnobPilot.app" 2>/dev/null || true
 
 say "Config: menubar false (the Swift menu app replaces the daemon's own menu bar)"
 "$VENV/bin/python" - <<'PYEOF'
@@ -66,7 +66,7 @@ say "Installing the login service (launchd agent using $VENV)"
 say "Now Playing helper (media-control via Homebrew, optional)"
 "$VENV/bin/knobpilot" deps || echo "Warning: media-control not installed. Later: $VENV/bin/knobpilot deps (only Spotify/Apple Music work without it)."
 
-open "$USER_APPS/KnobPilot Menu.app"
+open "$APPS_DST/KnobPilot.app"
 
 cat <<MSG
 

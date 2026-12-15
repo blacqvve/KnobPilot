@@ -16,12 +16,12 @@ Fork release (blacqvve/KnobPilot) with the KnobOS feature port (PR #21) on top o
 ## Install (macOS 14+, Apple Silicon or Intel)
 
 1. Download `KnobPilot-@VERSION@-macos.zip` and unzip it.
-2. The apps are ad-hoc signed, not notarized. Right-click `install.command` > Open (first time), or run:
+2. The app is ad-hoc signed, not notarized. Right-click `install.command` > Open (first time), or run:
    `xattr -dr com.apple.quarantine ~/Downloads/KnobPilot-@VERSION@-macos`
-3. The installer needs Python 3.11+ (`brew install python` or python.org), creates `~/.knobpilot/venv`, installs the bundled wheel (network needed for dependencies), copies `KnobPilot.app` to /Applications and `KnobPilot Menu.app` to ~/Applications, installs the launchd login agent, tries `brew` for `media-control` (optional) and opens the menu app.
+3. The installer needs Python 3.11+ (`brew install python` or python.org), creates `~/.knobpilot/venv`, installs the bundled wheel (network needed for dependencies), copies `KnobPilot.app` (menu bar app + daemon helper in one bundle) to /Applications, removes an old separate `KnobPilot Menu.app`, installs the launchd login agent, tries `brew` for `media-control` (optional) and opens KnobPilot.
 4. Permissions (System Settings > Privacy & Security): add `/Applications/KnobPilot.app` to Accessibility and to Full Disk Access, then `launchctl kickstart -k gui/$(id -u)/com.knobpilot.daemon`.
 
-CLI: `~/.knobpilot/venv/bin/knobpilot --help`. Uninstall: `knobpilot uninstall-service`, delete the two apps and `~/.knobpilot`.
+CLI: `~/.knobpilot/venv/bin/knobpilot --help`. Uninstall: `knobpilot uninstall-service`, delete /Applications/KnobPilot.app and `~/.knobpilot`.
 
 ## Flash the firmware
 

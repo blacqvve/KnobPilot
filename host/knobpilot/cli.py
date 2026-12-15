@@ -84,43 +84,74 @@ APP_PATH = Path("/Applications/KnobPilot.app")
 
 
 def build_launcher_app() -> str:
-    """Builds /Applications/KnobPilot.app around host/macos/launcher.c so macOS permissions can be
-    granted to a findable app instead of Homebrew's Python. Rebuilt only when the source changes,
-    because a new binary gets a new code signature and macOS would forget the granted permissions."""
+    """Builds the single /Applications/KnobPilot.app: the SwiftUI menu bar app (macos/KnobPilotMenu) as the main
+    executable plus the C launcher (host/macos/launcher.c) as the helper Contents/MacOS/knobpilot-daemon that
+    launchd runs, so macOS permissions are granted to one findable app and children inherit it. Returns the helper
+    path. Rebuilt only when the sources change, because a new binary gets a new code signature (the fixed
+    designated requirement keeps grants across rebuilds). Without swift only the launcher is built."""
     import hashlib
-    import plistlib
+    import shutil
+    import subprocess
+    import tempfile
+
+    root = Path(__file__).resolve().parent.parent
+    src = root / "macos" / "launcher.c"
+    menu = root.parent / "macos" / "KnobPilotMenu"
+    macos_dir = APP_PATH / "Contents" / "MacOS"
+    helper = macos_dir / "knobpilot-daemon"
+    stamp = APP_PATH / "Contents" / "Resources" / "build.sha256"
+    if not src.exists() and helper.exists():
+        return str(helper)  # release install: the prebuilt, ad-hoc signed app is shipped in the zip
+    with_menu = (menu / "Package.swift").exists() and shutil.which("swift") is not None
+    h = hashlib.sha256(src.read_bytes())
+    if with_menu:
+        for f in sorted([menu / "Info.plist", menu / "Package.swift", *(menu / "Sources").rglob("*.swift")]):
+            h.update(f.read_bytes())
+    digest = h.hexdigest()
+    if helper.exists() and stamp.exists() and stamp.read_text().strip() == digest:
+        return str(helper)
+    stage = Path(tempfile.mkdtemp()) / "KnobPilot.app"
+    (stage / "Contents" / "MacOS").mkdir(parents=True)
+    (stage / "Contents" / "Resources").mkdir(parents=True)
+    subprocess.run(["clang", "-O2", "-o", str(stage / "Contents/MacOS/knobpilot-daemon"), str(src)], check=True)
+    if with_menu:
+        subprocess.run(["swift", "build", "-c", "release"], cwd=menu, check=True)
+        shutil.copy2(menu / ".build" / "release" / "KnobPilotMenu", stage / "Contents/MacOS/KnobPilot")
+        shutil.copy2(menu / "Info.plist", stage / "Contents/Info.plist")
+    else:
+        import plistlib
+
+        shutil.copy2(stage / "Contents/MacOS/knobpilot-daemon", stage / "Contents/MacOS/KnobPilot")
+        (stage / "Contents/Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "com.knobpilot.daemon", "CFBundleName": "KnobPilot",
+            "CFBundleExecutable": "KnobPilot", "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": "0.2.0", "CFBundleVersion": "1", "LSUIElement": True, "LSBackgroundOnly": True,
+            "NSBluetoothAlwaysUsageDescription": "KnobPilot talks to the knob over Bluetooth when it is not on the cable or Wi-Fi.",
+        }))
+    (stage / "Contents/Resources/build.sha256").write_text(digest)
+    subprocess.run(["codesign", "--force", "--deep", "-s", "-", '-r=designated => identifier "com.knobpilot.daemon"', str(stage)],
+                   check=True, capture_output=True)
+    subprocess.run(["osascript", "-e", 'tell application id "com.knobpilot.daemon" to quit'], capture_output=True)
+    subprocess.run(["pkill", "-x", "KnobPilot"], capture_output=True)
+    shutil.rmtree(APP_PATH, ignore_errors=True)
+    subprocess.run(["ditto", str(stage), str(APP_PATH)], check=True)
+    shutil.rmtree(stage.parent, ignore_errors=True)
+    print(f"Built {APP_PATH}" + (" (menu bar app + daemon helper)" if with_menu else " (daemon helper only: swift not found)"))
+    return str(helper)
+
+
+def remove_old_menu_app() -> None:
+    """Migration: the menu bar app used to be a separate ~/Applications/KnobPilot Menu.app."""
     import subprocess
 
-    src = Path(__file__).resolve().parent.parent / "macos" / "launcher.c"
-    exe = APP_PATH / "Contents" / "MacOS" / "KnobPilot"
-    stamp = APP_PATH / "Contents" / "Resources" / "launcher.sha256"
-    if not src.exists() and exe.exists():
-        return str(exe)  # release install: the prebuilt, ad-hoc signed launcher is shipped in the zip
-    info = {
-        "CFBundleIdentifier": "com.knobpilot.daemon",
-        "CFBundleName": "KnobPilot",
-        "CFBundleExecutable": "KnobPilot",
-        "CFBundlePackageType": "APPL",
-        "CFBundleShortVersionString": "0.2.0",
-        "CFBundleVersion": "1",
-        "LSUIElement": True,
-        "LSBackgroundOnly": True,
-        # Direct link over Bluetooth LE (#31): without this macOS kills the daemon when it scans.
-        "NSBluetoothAlwaysUsageDescription": "KnobPilot talks to the knob over Bluetooth when it is not on the cable or Wi-Fi.",
-    }
-    plist = plistlib.dumps(info)
-    digest = hashlib.sha256(src.read_bytes() + plist).hexdigest()
-    if exe.exists() and stamp.exists() and stamp.read_text().strip() == digest:
-        return str(exe)
-    (APP_PATH / "Contents" / "MacOS").mkdir(parents=True, exist_ok=True)
-    (APP_PATH / "Contents" / "Resources").mkdir(parents=True, exist_ok=True)
-    subprocess.run(["clang", "-O2", "-o", str(exe), str(src)], check=True)
-    (APP_PATH / "Contents" / "Info.plist").write_bytes(plist)
-    subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", "com.knobpilot.daemon", str(APP_PATH)],
-                   check=True, capture_output=True)
-    stamp.write_text(digest)
-    print(f"Built {APP_PATH}")
-    return str(exe)
+    old = Path.home() / "Applications" / "KnobPilot Menu.app"
+    if not old.exists():
+        return
+    subprocess.run(["osascript", "-e", 'tell application id "com.knobpilot.menu" to quit'], capture_output=True)
+    subprocess.run(["pkill", "-x", "KnobPilotMenu"], capture_output=True)
+    time.sleep(1)
+    shutil.rmtree(old, ignore_errors=True)
+    print(f"Removed the old {old} (its login item disappears with it; if it lingers, remove it in System Settings > General > Login Items)")
 
 
 SYSTEMD_UNIT = Path.home() / ".config/systemd/user/knobpilot.service"
@@ -181,6 +212,7 @@ def cmd_install_service(args) -> None:
 
     ensure_home()
     app_exec = build_launcher_app()
+    remove_old_menu_app()
     plist = {
         "Label": LAUNCH_LABEL,
         "ProgramArguments": [app_exec, sys.executable, "-m", "knobpilot", "run"],
@@ -200,6 +232,10 @@ def cmd_install_service(args) -> None:
         print("launchctl bootstrap failed:", r.stderr.strip())
         return
     print(f"Installed {LAUNCH_PLIST}\nLogs: {HOME / 'daemon.log'}")
+    import plistlib
+
+    if not plistlib.loads((APP_PATH / "Contents/Info.plist").read_bytes()).get("LSBackgroundOnly"):
+        subprocess.run(["open", str(APP_PATH)])  # the menu bar app
     print(f"Grant Full Disk Access + Accessibility to {APP_PATH} (System Settings > Privacy & Security, + > Applications > KnobPilot)")
 
 

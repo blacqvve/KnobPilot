@@ -104,7 +104,7 @@ import SwiftUI
     /// An accessory app has no main menu, so Cmd+V/C/X/A/Z would reach no text field: install an invisible one.
     private func installMainMenu() {
         let main = NSMenu()
-        let appItem = NSMenuItem(), app = NSMenu(title: "KnobPilot Menu")
+        let appItem = NSMenuItem(), app = NSMenu(title: "KnobPilot")
         let pref = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         pref.target = self
         app.addItem(pref)

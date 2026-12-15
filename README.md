@@ -33,13 +33,13 @@ With a battery fitted the knob works without the cable. Once, with the cable plu
 `macos/KnobPilotMenu/` is a native menu bar + Settings app (General, Wi-Fi, Home Assistant, AI limits). The daemon stays headless and the app talks to it over `~/.knobpilot/knobpilot.sock`.
 
 ```
-cd macos/KnobPilotMenu && ./build.sh install     # builds, copies to ~/Applications/KnobPilot Menu.app, launches it
+cd macos/KnobPilotMenu && ./build.sh install     # builds the single /Applications/KnobPilot.app (menu bar app + daemon helper), installs the launchd service, launches it
 launchctl kickstart -k gui/$(id -u)/com.knobpilot.daemon   # restart the daemon once so only one menu bar icon exists
 ```
 
 Now Playing from any app or browser (YouTube Music etc.) needs the [`media-control`](https://github.com/ungive/media-control) CLI; without it only Spotify and Apple Music work. `./build.sh install` and `knobpilot install-service` install it through Homebrew (`brew tap ungive/media-control && brew install media-control`) and only warn if that fails; `knobpilot deps` re-runs just that step, and Settings > General has an Install button. Skip it with `./build.sh install --no-deps`. The daemon notices it within ~30 s, no restart needed.
 
-`install` sets `"menubar": false` in `~/.knobpilot/config.json`, so the daemon's built-in PyObjC menu bar does not start. Without the Swift app, `"menubar": true` (default) keeps the PyObjC menu bar; Linux is unaffected. Accessibility and Full Disk Access belong to `/Applications/KnobPilot.app` (the daemon launcher), not to the menu app. Tokens are stored by the daemon in the login Keychain (service `knobpilot`).
+`install` sets `"menubar": false` in `~/.knobpilot/config.json`, so the daemon's built-in PyObjC menu bar does not start. Without the Swift app, `"menubar": true` (default) keeps the PyObjC menu bar; Linux is unaffected. Accessibility and Full Disk Access belong to `/Applications/KnobPilot.app`, which holds both the menu bar app and the daemon launcher. Tokens are stored by the daemon in the login Keychain (service `knobpilot`).
 
 ## Omarchy bar plugin
 

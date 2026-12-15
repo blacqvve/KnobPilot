@@ -1,7 +1,7 @@
 import Foundation
 import ServiceManagement
 
-/// "Open at login" for this menu app (SMAppService.mainApp; needs the app to live in ~/Applications).
+/// "Open at login" for this menu app (SMAppService.mainApp; needs the app to live in /Applications).
 enum LoginItem {
     private static let appliedKey = "loginItemDefaultApplied"
 
@@ -24,7 +24,7 @@ enum LoginItem {
         case .enabled: return "Enabled"
         case .requiresApproval: return "Waiting for approval in System Settings"
         case .notRegistered: return "Not registered"
-        case .notFound: return "Not found (run ./build.sh install to put the app in ~/Applications)"
+        case .notFound: return "Not found (run knobpilot install-service to put the app in /Applications)"
         @unknown default: return "Unknown"
         }
     }
