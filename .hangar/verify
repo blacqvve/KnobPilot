@@ -1,0 +1,6 @@
+# hangar-finish (#41) bunları push'tan önce depo kökünde çalıştırır (satır başına bir komut, her satır ayrı bash; # yorum).
+# Biri kırmızıysa push edilmez, issue açık kalır. Kaynak: Hangar docs/PLAYBOOK.md §6 (#61).
+cd host && .venv/bin/python -m pytest -q -p no:cacheprovider
+# Aşama 2 (yol süzgeci) gelince açılır:
+# [firmware/**] cd firmware && idf=~/esp/idfenv.sh; [ -f "$idf" ] || idf=~/.local/share/toolchains/esp/idfenv.sh; bash "$idf" idf.py build
+# ui-fit kaydı (scripts/ui-fit-gate.sh) commit'lenmemiş değişikliğe bakan bir Stop hook'u; kapanışta her zaman boş geçer, burada değil.
